@@ -18,6 +18,8 @@ Makefile commands:
 
     run-volume-lambda:      Attempt to execute volume lambda locally
 
+    run-usage-lambda:       Attempt to execute usage report lambda locally
+
     synth-cluster:          Synth cluster CDK project
 
     deploy-cluster:         Deploy cluster CDK project
@@ -45,6 +47,8 @@ export PWD=$(dir $(realpath $(firstword $(MAKEFILE_LIST))))
 PROJECT_DIR := $(if $(CI_PROJECT_DIR),$(CI_PROJECT_DIR:/=),$(PWD:/=/))
 BUILD_VOLUME_MANAGEMENT_LAMBDA_DEPS ?= /tmp/.build/volume_management/lambda/python
 BUILD_VOLUME_MANAGEMENT_DEV_LAMBDA_DEPS ?= /tmp/.build/volume_management/tests/python
+BUILD_USAGE_REPORTS_LAMBDA_DEPS ?= /tmp/.build/usage_reports/lambda/python
+BUILD_USAGE_REPORTS_DEV_LAMBDA_DEPS ?= /tmp/.build/usage_reports/tests/python
 
 # These env vars should be defined in either a local or github environment
 IMAGE_NAME ?= ghcr.io/asfopensarlab/osl-utils:main
@@ -170,6 +174,19 @@ bundle-lambda-deps:
 			--upgrade ; \
 	else \
 		echo "Skipping deps bundled in ${BUILD_VOLUME_MANAGEMENT_LAMBDA_DEPS}. Remove to rebuild."; \
+	fi && \
+	echo "Checking if ${BUILD_USAGE_REPORTS_LAMBDA_DEPS} exists..." && \
+	if [[ ! -d ${BUILD_USAGE_REPORTS_LAMBDA_DEPS} ]]; then \
+		mkdir -p ${BUILD_USAGE_REPORTS_LAMBDA_DEPS} && \
+		pip install \
+			-r cluster-cdk/cluster_cdk/lambdas/usage_reports/requirements.txt \
+			--platform manylinux2014_x86_64 \
+			--python-version 3.13 \
+			--only-binary=:all: \
+			-t ${BUILD_USAGE_REPORTS_LAMBDA_DEPS} \
+			--upgrade ; \
+	else \
+		echo "Skipping deps bundled in ${BUILD_USAGE_REPORTS_LAMBDA_DEPS}. Remove to rebuild."; \
 	fi
 
 .PHONY := bundle-dev-lambda-deps
@@ -186,6 +203,19 @@ bundle-dev-lambda-deps:
 			--upgrade ; \
 	else \
 		echo "Skipping deps bundled in ${BUILD_VOLUME_MANAGEMENT_DEV_LAMBDA_DEPS}. Remove to rebuild."; \
+	fi && \
+	echo "Checking if ${BUILD_USAGE_REPORTS_DEV_LAMBDA_DEPS} exists..." && \
+	if [[ ! -d ${BUILD_USAGE_REPORTS_DEV_LAMBDA_DEPS} ]]; then \
+		mkdir -p ${BUILD_USAGE_REPORTS_DEV_LAMBDA_DEPS} && \
+		pip install \
+			-r cluster-cdk/requirements-dev.txt \
+			--platform manylinux2014_x86_64 \
+			--python-version 3.13 \
+			--only-binary=:all: \
+			-t ${BUILD_USAGE_REPORTS_DEV_LAMBDA_DEPS} \
+			--upgrade ; \
+	else \
+		echo "Skipping deps bundled in ${BUILD_USAGE_REPORTS_DEV_LAMBDA_DEPS}. Remove to rebuild."; \
 	fi
 
 .PHONY := run-volume-lambda
@@ -193,6 +223,12 @@ run-volume-lambda: bundle-lambda-deps
 	export PYTHONPATH="${BUILD_VOLUME_MANAGEMENT_LAMBDA_DEPS}:$${PYTHONPATH}" && \
 	export CLUSTER_NAME="${CLUSTER_NAME}" && \
 	python3 cluster-cdk/cluster_cdk/lambdas/volume_management/volume_management.py
+
+.PHONY := run-usage-lambda
+run-usage-lambda: bundle-lambda-deps
+	export PYTHONPATH="${BUILD_USAGE_REPORTS_LAMBDA_DEPS}:$${PYTHONPATH}" && \
+	export CLUSTER_NAME="${CLUSTER_NAME}" && \
+	python3 cluster-cdk/cluster_cdk/lambdas/usage_reports/usage_reports.py
 
 .PHONY := test
 test: cluster-test lambda-test
@@ -204,8 +240,10 @@ cluster-test: remove-cdk-out validate-env install-reqs
 .PHONY := lambda-test
 lambda-test: remove-cdk-out bundle-lambda-deps bundle-dev-lambda-deps
 	@echo "Running lambda tests for Cluster (${LAB_SHORT_NAME})"
-	export PYTHONPATH="${BUILD_VOLUME_MANAGEMENT_DEV_LAMBDA_DEPS}:${BUILD_VOLUME_MANAGEMENT_LAMBDA_DEPS}:$${PYTHONPATH}" && \
-	cd ./cluster-cdk/cluster_cdk/lambdas/volume_management/ && pytest --log-cli-level=INFO -s -v .
+	PYTHONPATH="${BUILD_VOLUME_MANAGEMENT_DEV_LAMBDA_DEPS}:${BUILD_VOLUME_MANAGEMENT_LAMBDA_DEPS}:$${PYTHONPATH}" \
+	pytest --log-cli-level=INFO -s -v ./cluster-cdk/cluster_cdk/lambdas/volume_management/ && \
+	PYTHONPATH="${BUILD_USAGE_REPORTS_DEV_LAMBDA_DEPS}:${BUILD_USAGE_REPORTS_LAMBDA_DEPS}:$${PYTHONPATH}" \
+	pytest --log-cli-level=INFO -s -v ./cluster-cdk/cluster_cdk/lambdas/usage_reports/
 
 .PHONY := validate-env
 validate-env:
