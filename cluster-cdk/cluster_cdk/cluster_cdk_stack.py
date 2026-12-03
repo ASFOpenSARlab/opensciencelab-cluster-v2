@@ -1115,7 +1115,7 @@ class ClusterCdkStack(Stack):
             timeout=Duration.minutes(15),
             handler="volume_management.lambda_handler",
             code=lambda_.Code.from_asset(
-                path="cluster_cdk/lambdas/",
+                path="cluster_cdk/lambdas/volume_management/",
             ),
             environment={
                 "CLUSTER_NAME": cluster_name,
@@ -1131,8 +1131,8 @@ class ClusterCdkStack(Stack):
         self.requirements_layer = lambda_.LayerVersion(
             self,
             "RequirementsLayer",
-            # /tmp/.build/lambda/ is make in the Makefile @ bundle-deps
-            code=lambda_.Code.from_asset("/tmp/.build/lambda/"),
+            # /tmp/.build/volume_management/ is make in the Makefile @ bundle-deps
+            code=lambda_.Code.from_asset("/tmp/.build/volume_management/"),
             compatible_runtimes=[lambda_.Runtime.PYTHON_3_13],
         )
 
