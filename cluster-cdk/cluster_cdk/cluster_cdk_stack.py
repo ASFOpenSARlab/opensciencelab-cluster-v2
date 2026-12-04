@@ -1112,6 +1112,22 @@ class ClusterCdkStack(Stack):
 
         #####################################################################
         #
+        #    Lambda Requirements Layer
+        #
+        #    Make only one layer used by all custom lambdas.
+        #
+        #####################################################################
+
+        self.requirements_layer = lambda_.LayerVersion(
+            self,
+            "RequirementsLayer",
+            # /tmp/.build/lambda is make in the Makefile @ bundle-deps
+            code=lambda_.Code.from_asset("/tmp/.build/lambda"),
+            compatible_runtimes=[lambda_.Runtime.PYTHON_3_13],
+        )
+
+        #####################################################################
+        #
         #    Volume/Snapshot Management
         #
         #####################################################################
@@ -1138,21 +1154,11 @@ class ClusterCdkStack(Stack):
             },
         )
 
-        self.volume_management_requirements_layer = lambda_.LayerVersion(
-            self,
-            "VolumesManagementRequirementsLayer",
-            # /tmp/.build/volume_management/ is make in the Makefile @ bundle-deps
-            code=lambda_.Code.from_asset("/tmp/.build/volume_management/"),
-            compatible_runtimes=[lambda_.Runtime.PYTHON_3_13],
-        )
-
         # Add awscli and requirements lambda layers
         self.volume_management_lambda.add_layers(
             lambda_layer_awscli.AwsCliLayer(self, "AwsCliLayer")
         )
-        self.volume_management_lambda.add_layers(
-            self.volume_management_requirements_layer
-        )
+        self.volume_management_lambda.add_layers(self.requirements_layer)
 
         # Grant lambda role access to EKS
         eks.AccessEntry(
@@ -1238,16 +1244,8 @@ class ClusterCdkStack(Stack):
                 },
             )
 
-            self.usage_reports_requirements_layer = lambda_.LayerVersion(
-                self,
-                "UsageReportRequirementsLayer",
-                # /tmp/.build/usage_reports/ is make in the Makefile @ bundle-deps
-                code=lambda_.Code.from_asset("/tmp/.build/usage_reports/"),
-                compatible_runtimes=[lambda_.Runtime.PYTHON_3_13],
-            )
-
-            # Add awscli and requirements lambda layers
-            self.usage_reports_lambda.add_layers(self.usage_reports_requirements_layer)
+            # Add the requirements lambda layer
+            self.usage_reports_lambda.add_layers(self.requirements_layer)
 
             # Grant lambda the access it needs to manage EBS volumes and snapshots
             self.usage_reports_lambda.add_to_role_policy(
