@@ -107,6 +107,16 @@ class ClusterCdkStack(Stack):
 
         self.kubectl_layer = lambda_layer_kubectl_v37.KubectlV37Layer(self, "kubectl")
 
+        # Parameters related to usage reports
+        self.USAGE_REPORTS_CRON_SCHEDULE = os.getenv(
+            "USAGE_REPORTS_CRON_SCHEDULE", None
+        )
+        self.IS_USAGE_REPORTS_ENABLED = (
+            os.getenv("IS_USAGE_REPORTS_ENABLED", "false").strip().lower() == "true"
+            and self.USAGE_REPORTS_CRON_SCHEDULE
+            and True
+        )
+
         ########
         #
         #  Parameters related to cryptnono
@@ -1128,7 +1138,7 @@ class ClusterCdkStack(Stack):
             },
         )
 
-        self.requirements_layer = lambda_.LayerVersion(
+        self.volume_management_requirements_layer = lambda_.LayerVersion(
             self,
             "RequirementsLayer",
             # /tmp/.build/volume_management/ is make in the Makefile @ bundle-deps
@@ -1140,7 +1150,9 @@ class ClusterCdkStack(Stack):
         self.volume_management_lambda.add_layers(
             lambda_layer_awscli.AwsCliLayer(self, "AwsCliLayer")
         )
-        self.volume_management_lambda.add_layers(self.requirements_layer)
+        self.volume_management_lambda.add_layers(
+            self.volume_management_requirements_layer
+        )
 
         # Grant lambda role access to EKS
         eks.AccessEntry(
@@ -1158,6 +1170,7 @@ class ClusterCdkStack(Stack):
             removal_policy=RemovalPolicy.DESTROY,
         )
 
+        # Grant lambda role access to EKS cluster
         self.volume_management_lambda.add_to_role_policy(
             iam.PolicyStatement(
                 effect=iam.Effect.ALLOW,
@@ -1166,9 +1179,13 @@ class ClusterCdkStack(Stack):
             )
         )
 
-        # grant lambda the access it needs
+        # Grant lambda the access it needs to publish to the alert SNS topic
         self.alert_sns_topic.grant_publish(self.volume_management_lambda)
+
+        # Grant lambda the access it needs to read the SSO token secret
         self.sso_token.grant_read(self.volume_management_lambda)
+
+        # Grant lambda the access it needs to manage EBS volumes and snapshots
         self.volume_management_lambda.add_to_role_policy(
             iam.PolicyStatement(
                 effect=iam.Effect.ALLOW,
@@ -1184,16 +1201,90 @@ class ClusterCdkStack(Stack):
             )
         )
 
-        self.cron_schedule_rule = events.Rule(
+        # Create a CloudWatch Event Rule to trigger the volume management lambda on a schedule
+        self.volume_management_cron_schedule_rule = events.Rule(
             self,
             id=f"{self.LAB_SHORT_NAME}_volume_management_rule",
             schedule=events.Schedule.expression(f"cron({self.VOLUME_CRON_SCHEDULE})"),
             description="Triggers Volume Management Lambda",
         )
 
-        self.cron_schedule_rule.add_target(
+        # Add the volume management lambda as a target for the CloudWatch Event Rule
+        self.volume_management_cron_schedule_rule.add_target(
             targets.LambdaFunction(self.volume_management_lambda)
         )
+
+        #####################################################################
+        #
+        #    Usage Reports Lambda
+        #
+        #####################################################################
+
+        if self.IS_USAGE_REPORTS_ENABLED:
+            self.usage_reports_lambda = lambda_.Function(
+                self,
+                description=f"{self.LAB_SHORT_NAME} Usage Reports Lambda",
+                id=f"{self.LAB_SHORT_NAME}_usage_reports",
+                runtime=lambda_.Runtime.PYTHON_3_13,
+                memory_size=1769,
+                timeout=Duration.minutes(15),
+                handler="usage_reports.lambda_handler",
+                code=lambda_.Code.from_asset(
+                    path="cluster_cdk/lambdas/usage_reports/",
+                ),
+                environment={
+                    "CLUSTER_NAME": cluster_name,
+                    "LAB_SHORT_NAME": self.LAB_SHORT_NAME,
+                },
+            )
+
+            self.usage_reports_requirements_layer = lambda_.LayerVersion(
+                self,
+                "RequirementsLayer",
+                # /tmp/.build/usage_reports/ is make in the Makefile @ bundle-deps
+                code=lambda_.Code.from_asset("/tmp/.build/usage_reports/"),
+                compatible_runtimes=[lambda_.Runtime.PYTHON_3_13],
+            )
+
+            # Add awscli and requirements lambda layers
+            self.usage_reports_lambda.add_layers(self.usage_reports_requirements_layer)
+
+            # Grant lambda the access it needs to manage EBS volumes and snapshots
+            self.usage_reports_lambda.add_to_role_policy(
+                iam.PolicyStatement(
+                    effect=iam.Effect.ALLOW,
+                    actions=[
+                        "ec2:DescribeVolumes",
+                        "ec2:DescribeSnapshots",
+                        "ec2:CreateSnapshot",
+                        "ec2:DeleteVolume",
+                        "ec2:DeleteSnapshot",
+                        "ec2:CreateTags",
+                    ],
+                    resources=["*"],
+                )
+            )
+
+            # Create a CloudWatch Event Rule to trigger the usage reports lambda on a schedule
+            self.usage_reports_cron_schedule_rule = events.Rule(
+                self,
+                id=f"{self.LAB_SHORT_NAME}_usage_reports_rule",
+                schedule=events.Schedule.expression(
+                    f"cron({self.USAGE_REPORTS_CRON_SCHEDULE})"
+                ),
+                description="Triggers Usage Reports Lambda",
+            )
+
+            # Add the usage reports lambda as a target for the CloudWatch Event Rule
+            self.usage_reports_cron_schedule_rule.add_target(
+                targets.LambdaFunction(self.usage_reports_lambda)
+            )
+
+        #####################################################################
+        #
+        #    Volume Lifecycle Management (DLM) for EBS Snapshots
+        #
+        #####################################################################
 
         # DLM configuration to create daily volume snapshots
         self.dlm_role = iam.Role(

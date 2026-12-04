@@ -49,6 +49,8 @@ jobs:
       AZ_LETTER: ${{ vars.AZ_LETTER }}
       BUILD_TAG: ${{ github.ref_name }}
       JSII_RUNTIME_PACKAGE_CACHE: disabled
+      USAGE_REPORTS_CRON_SCHEDULE: ${{ vars.USAGE_REPORTS_CRON_SCHEDULE }}
+      IS_USAGE_REPORTS_ENABLED: ${{ vars.IS_USAGE_REPORTS_ENABLED }}
     steps:
       - name: Log Environment
         run: |
