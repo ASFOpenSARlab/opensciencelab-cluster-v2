@@ -492,6 +492,14 @@ def validate_other_environment_variables() -> None:
         "VOLUME_CRON_SCHEDULE must be in valid AWS SSM cron format"
     )
 
+    print("Checking USAGE_REPORTS_CRON_SCHEDULE ....")
+    usage_reports_cron_schedule = os.getenv("USAGE_REPORTS_CRON_SCHEDULE", None)
+    if not usage_reports_cron_schedule:
+        raise Exception("USAGE_REPORTS_CRON_SCHEDULE is not defined")
+    assert validate_aws_ssm_cron_format(usage_reports_cron_schedule), (
+        "USAGE_REPORTS_CRON_SCHEDULE must be in valid AWS SSM cron format"
+    )
+
     print("\n... All good!")
 
 

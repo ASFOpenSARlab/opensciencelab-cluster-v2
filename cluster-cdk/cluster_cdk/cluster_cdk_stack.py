@@ -1140,7 +1140,7 @@ class ClusterCdkStack(Stack):
 
         self.volume_management_requirements_layer = lambda_.LayerVersion(
             self,
-            "RequirementsLayer",
+            "VolumesManagementRequirementsLayer",
             # /tmp/.build/volume_management/ is make in the Makefile @ bundle-deps
             code=lambda_.Code.from_asset("/tmp/.build/volume_management/"),
             compatible_runtimes=[lambda_.Runtime.PYTHON_3_13],
@@ -1240,7 +1240,7 @@ class ClusterCdkStack(Stack):
 
             self.usage_reports_requirements_layer = lambda_.LayerVersion(
                 self,
-                "RequirementsLayer",
+                "UsageReportRequirementsLayer",
                 # /tmp/.build/usage_reports/ is make in the Makefile @ bundle-deps
                 code=lambda_.Code.from_asset("/tmp/.build/usage_reports/"),
                 compatible_runtimes=[lambda_.Runtime.PYTHON_3_13],
