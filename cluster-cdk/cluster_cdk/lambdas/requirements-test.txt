@@ -1,0 +1,5 @@
+# This file is used to specify the dependencies for the lambda layer used in testing.
+boto3==1.44.19
+pytest>=9.2.0
+requests==2.34.2
+moto>=5.2.6
