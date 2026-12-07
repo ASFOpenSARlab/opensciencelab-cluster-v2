@@ -484,6 +484,16 @@ def validate_other_environment_variables() -> None:
     if not ui_iam_role:
         raise Exception("UI_IAM_ROLE is not defined")
 
+    print("Checking USAGE_REPORTS_CRON_SCHEDULE (optional) ....")
+    is_usage_reports_enabled = os.getenv("IS_USAGE_REPORTS_ENABLED", "")
+    if is_usage_reports_enabled.strip().lower() == "true":
+        usage_reports_cron_schedule = os.getenv("USAGE_REPORTS_CRON_SCHEDULE", None)
+        if not usage_reports_cron_schedule:
+            raise Exception("USAGE_REPORTS_CRON_SCHEDULE is not defined")
+        assert validate_aws_ssm_cron_format(usage_reports_cron_schedule), (
+            "USAGE_REPORTS_CRON_SCHEDULE must be in valid AWS SSM cron format"
+        )
+
     print("Checking VOLUME_CRON_SCHEDULE ....")
     volume_cron_schedule = os.getenv("VOLUME_CRON_SCHEDULE", None)
     if not volume_cron_schedule:

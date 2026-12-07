@@ -1,7 +1,8 @@
-aws-cdk-cli==2.1146.1
-aws-cdk-lib==2.277.0
-aws-cdk.lambda_layer_kubectl_v37==2.0.0
-boto3==1.43.118
+# This file is used to specify the cluster dependencies for the AWS CDK project.
+aws-cdk-cli==2.1149.0
+aws-cdk-lib==2.278.0
+aws-cdk.lambda_layer_kubectl_v36==2.0.1
+boto3==1.44.19
 constructs>=10.8.1,<11.0.0
 requests>=2.34.2
-cdk-monitoring-constructs>=10.3.2
+cdk-monitoring-constructs>=11.0.0

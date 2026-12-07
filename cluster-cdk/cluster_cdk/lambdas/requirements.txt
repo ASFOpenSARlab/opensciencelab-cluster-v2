@@ -1,6 +1,9 @@
-cffi==2.0.0
-cryptography==50.0.2
+# This file is used to specify the dependencies for the lambda layer.
+cffi==2.1.1
+cryptography==51.0.1
 jinja2==3.1.6
-kubernetes==36.0.2
+# kubernetes==37.0.0 is 50 MB bigger than 36.0.3 and makes the lambda layer too big.
+# As long as we don't need any new features from 37.0.0, we can use 36.0.3 to keep the lambda layer smaller.
+kubernetes==36.0.3
 opensarlab-backend==1.0.6
 escapism==1.1.0

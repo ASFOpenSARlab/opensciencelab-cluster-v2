@@ -18,6 +18,8 @@ Makefile commands:
 
     run-volume-lambda:      Attempt to execute volume lambda locally
 
+    run-usage-lambda:       Attempt to execute usage report lambda locally
+
     synth-cluster:          Synth cluster CDK project
 
     deploy-cluster:         Deploy cluster CDK project
@@ -44,7 +46,8 @@ _DANGER := "\033[31m%s\033[0m %s\n" # Red text for "printf"
 export PWD=$(dir $(realpath $(firstword $(MAKEFILE_LIST))))
 PROJECT_DIR := $(if $(CI_PROJECT_DIR),$(CI_PROJECT_DIR:/=),$(PWD:/=/))
 BUILD_LAMBDA_DEPS ?= /tmp/.build/lambda/python
-BUILD_DEV_LAMBDA_DEPS ?= /tmp/.build/tests/python
+BUILD_TEST_LAMBDA_DEPS ?= /tmp/.build/tests/python
+BUILD_DEV_LAMBDA_DEPS ?= /tmp/.build/dev/python
 
 # These env vars should be defined in either a local or github environment
 IMAGE_NAME ?= ghcr.io/asfopensarlab/osl-utils:main
@@ -106,6 +109,8 @@ cdk-shell:
 		-e CRYPTNONO_ALERT_EMAIL \
 		-e EXECWHACKER_CRON_IMAGE_PATH \
 		-e EXECWHACKER_CRON_IMAGE_TAG \
+		-e IS_USAGE_REPORTS_ENABLED \
+		-e USAGE_REPORTS_CRON_SCHEDULE \
 		-e IS_CRYPTNONO_ENABLED \
 		-e UI_IAM_ROLE \
 		-e ADMIN_USERS \
@@ -172,16 +177,29 @@ bundle-lambda-deps:
 		echo "Skipping deps bundled in ${BUILD_LAMBDA_DEPS}. Remove to rebuild."; \
 	fi
 
+.PHONY := bundle-test-lambda-deps
+bundle-test-lambda-deps:
+	echo "Checking if ${BUILD_TEST_LAMBDA_DEPS} exists..." && \
+	if [[ ! -d ${BUILD_TEST_LAMBDA_DEPS} ]]; then \
+		mkdir -p ${BUILD_TEST_LAMBDA_DEPS} && \
+		pip install \
+			-r cluster-cdk/cluster_cdk/lambdas/requirements-test.txt \
+			--platform manylinux2014_x86_64 \
+			--python-version 3.13 \
+			--only-binary=:all: \
+			-t ${BUILD_TEST_LAMBDA_DEPS} \
+			--upgrade ; \
+	else \
+		echo "Skipping deps bundled in ${BUILD_TEST_LAMBDA_DEPS}. Remove to rebuild."; \
+	fi
+
 .PHONY := bundle-dev-lambda-deps
 bundle-dev-lambda-deps:
 	echo "Checking if ${BUILD_DEV_LAMBDA_DEPS} exists..." && \
 	if [[ ! -d ${BUILD_DEV_LAMBDA_DEPS} ]]; then \
 		mkdir -p ${BUILD_DEV_LAMBDA_DEPS} && \
 		pip install \
-			-r cluster-cdk/requirements-dev.txt \
-			--platform manylinux2014_x86_64 \
-			--python-version 3.13 \
-			--only-binary=:all: \
+			-r cluster-cdk/cluster_cdk/lambdas/requirements-dev.txt \
 			-t ${BUILD_DEV_LAMBDA_DEPS} \
 			--upgrade ; \
 	else \
@@ -189,10 +207,16 @@ bundle-dev-lambda-deps:
 	fi
 
 .PHONY := run-volume-lambda
-run-volume-lambda: bundle-lambda-deps
+run-volume-lambda: bundle-lambda-deps bundle-dev-lambda-deps
 	export PYTHONPATH="${BUILD_LAMBDA_DEPS}:$${PYTHONPATH}" && \
 	export CLUSTER_NAME="${CLUSTER_NAME}" && \
-	python3 cluster-cdk/cluster_cdk/lambdas/volume_management.py
+	python3 cluster-cdk/cluster_cdk/lambdas/volume_management/volume_management.py
+
+.PHONY := run-usage-lambda
+run-usage-lambda: bundle-lambda-deps bundle-dev-lambda-deps
+	export PYTHONPATH="${BUILD_LAMBDA_DEPS}:$${PYTHONPATH}" && \
+	export CLUSTER_NAME="${CLUSTER_NAME}" && \
+	python3 cluster-cdk/cluster_cdk/lambdas/usage_reports/usage_reports.py
 
 .PHONY := test
 test: cluster-test lambda-test
@@ -202,10 +226,11 @@ cluster-test: remove-cdk-out validate-env install-reqs
 	@echo "NOT IMPLEMENTED. Running tests for Cluster (${LAB_SHORT_NAME})"
 
 .PHONY := lambda-test
-lambda-test: remove-cdk-out bundle-lambda-deps bundle-dev-lambda-deps
+lambda-test: bundle-lambda-deps bundle-test-lambda-deps bundle-dev-lambda-deps
 	@echo "Running lambda tests for Cluster (${LAB_SHORT_NAME})"
-	export PYTHONPATH="${BUILD_DEV_LAMBDA_DEPS}:${BUILD_LAMBDA_DEPS}:$${PYTHONPATH}" && \
-	cd ./cluster-cdk/cluster_cdk/lambdas/ && pytest --log-cli-level=INFO -s -v .
+	export PYTHONPATH="${BUILD_DEV_LAMBDA_DEPS}:${BUILD_TEST_LAMBDA_DEPS}:${BUILD_LAMBDA_DEPS}:$${PYTHONPATH}" && \
+	pytest --log-cli-level=INFO -s -v ./cluster-cdk/cluster_cdk/lambdas/volume_management/ && \
+	pytest --log-cli-level=INFO -s -v ./cluster-cdk/cluster_cdk/lambdas/usage_reports/
 
 .PHONY := validate-env
 validate-env:
@@ -229,12 +254,14 @@ destroy-cluster:
 
 .PHONY := remove-cdk-out
 remove-cdk-out:
-	find . -name "cdk.out" | xargs -n 1 rm -rf
+	find . -type d -name "cdk.out" -prune -exec rm -rf {} +
 
 .PHONY := clean
-clean:
+clean: remove-cdk-out
 	rm -rf /tmp/.build/ && \
-	rm -rf ./cluster-cdk/cdk.out/
+	rm -rf ./cluster-cdk/cdk.out/ && \
+	find . -type d -name "__pycache__" -prune -exec rm -rf {} + && \
+	find . -type d -name ".pytest_cache" -prune -exec rm -rf {} +
 
 .PHONY := synth-oidc
 synth-oidc:
