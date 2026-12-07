@@ -1250,7 +1250,7 @@ class ClusterCdkStack(Stack):
             # Add the requirements lambda layer
             self.usage_reports_lambda.add_layers(self.requirements_layer)
 
-            # Grant lambda the access it needs to manage EBS volumes and snapshots
+            # Grant lambda the access it needs to read from Cost Explorer
             self.usage_reports_lambda.add_to_role_policy(
                 iam.PolicyStatement(
                     effect=iam.Effect.ALLOW,
