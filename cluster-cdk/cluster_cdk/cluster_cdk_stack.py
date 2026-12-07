@@ -1241,6 +1241,9 @@ class ClusterCdkStack(Stack):
                 environment={
                     "CLUSTER_NAME": cluster_name,
                     "LAB_SHORT_NAME": self.LAB_SHORT_NAME,
+                    "PORTAL_DOMAINS": self.PORTAL_DOMAINS,
+                    "SSO_SECRET_ARN": self.sso_token.secret_arn,
+                    "ALERT_SNS_TOPIC_ARN": self.alert_sns_topic.topic_arn,
                 },
             )
 
@@ -1251,14 +1254,7 @@ class ClusterCdkStack(Stack):
             self.usage_reports_lambda.add_to_role_policy(
                 iam.PolicyStatement(
                     effect=iam.Effect.ALLOW,
-                    actions=[
-                        "ec2:DescribeVolumes",
-                        "ec2:DescribeSnapshots",
-                        "ec2:CreateSnapshot",
-                        "ec2:DeleteVolume",
-                        "ec2:DeleteSnapshot",
-                        "ec2:CreateTags",
-                    ],
+                    actions=["ce:GetCostAndUsage"],
                     resources=["*"],
                 )
             )
