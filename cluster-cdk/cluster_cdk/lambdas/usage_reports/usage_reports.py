@@ -25,7 +25,7 @@ logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
 current_directory = os.path.abspath(__file__)
-JINJA_LOADER = jinja2.Environment(  # TODO define template directory, create template
+JINJA_LOADER = jinja2.Environment(
     loader=jinja2.FileSystemLoader(f"{current_directory}/templates/"),
     autoescape=jinja2.select_autoescape(),
     undefined=jinja2.StrictUndefined,
@@ -128,7 +128,12 @@ def main():
     cost_data = get_cost_data()
 
     email_template = JINJA_LOADER.get_template("usage_report_email.j2")
-    email_template_params = {"cost_data": cost_data}
+    email_template_params = {
+        "cost_data": cost_data,
+        "user_mapping": {},
+        "billing_group_name": "",
+        "cluster_name": CLUSTER_NAME,
+    }
     email_payload = {
         "to": {"username": "osl-admin"},  # TODO send to billing entities
         "from": {"username": "osl-admin"},
