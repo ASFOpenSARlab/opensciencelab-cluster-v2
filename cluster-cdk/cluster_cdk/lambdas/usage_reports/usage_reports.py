@@ -108,16 +108,13 @@ def get_cost_data():
         total = 0
         costs = {}
         for n in user_costs["ResultsByTime"][0]["Groups"]:
-            amount = n["Metrics"]["BilledCost"]["Amount"]
-            amount_trimmed = amount[:4] if len(amount) > 3 else amount
+            amount = float(n["Metrics"]["BilledCost"]["Amount"])
             total = total + float(amount)
             costs[n["Keys"][0]] = (
-                f"{amount_trimmed} {n['Metrics']['BilledCost']['Unit']}"
+                f"{amount} {n['Metrics']['BilledCost']['Unit']}"
             )
 
-        costs["Total"] = (
-            f"{round(total, 2)}"  # TODO billing total should match AWS (rounding issue?)
-        )
+        costs["Total"] = f"{total}"
 
         users_costs[user] = costs
 
