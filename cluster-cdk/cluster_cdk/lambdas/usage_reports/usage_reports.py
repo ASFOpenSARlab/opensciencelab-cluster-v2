@@ -2,25 +2,163 @@ import logging
 import os
 import sys
 
-LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
+import json
+import requests
+
+import boto3
+import jinja2
+
+from opensarlab_backend.auth import encryptedjwt
+
+
+SSO_SECRET = None
+SSO_SECRET_ARN = os.getenv("SSO_SECRET_ARN")
+LAB_SHORT_NAME = os.getenv("LAB_SHORT_NAME", "UNKNOWN")
+CLUSTER_NAME = os.getenv("CLUSTER_NAME", LAB_SHORT_NAME)
+PORTAL_DOMAIN = os.getenv("PORTAL_DOMAINS", "").split(",")[0].strip()
+SNS_ALERT_TOPIC_ARN = os.getenv("ALERT_SNS_TOPIC_ARN")
 
 logging.basicConfig(
     stream=sys.stdout,
 )
 logger = logging.getLogger()
-logger.setLevel(logging.DEBUG if LOG_LEVEL.lower() == "debug" else logging.INFO)
+logger.setLevel(logging.INFO)
+
+current_directory = os.path.abspath(__file__)
+JINJA_LOADER = jinja2.Environment(  # TODO define template directory, create template
+    loader=jinja2.FileSystemLoader(f"{current_directory}/templates/"),
+    autoescape=jinja2.select_autoescape(),
+    undefined=jinja2.StrictUndefined,
+    trim_blocks=True,
+    lstrip_blocks=True,
+    keep_trailing_newline=True,
+)
+
+billing_client = boto3.client("ce")
 
 
-def run_main() -> None:
-    """
-    Main function to run the usage reports.
-    """
-    logger.info("Running usage reports...")
+def send_email_to_portal(email_payload):
+    """Proxy an email through portal endpoint"""
+    encrypted_data = encryptedjwt.encrypt(email_payload, sso_token=SSO_SECRET)
+    portal_email_url = f"https://{PORTAL_DOMAIN}/portal/hub/user/email"
+
+    # Send Request
+    response = requests.post(url=portal_email_url, data=encrypted_data, timeout=15)
+    logger.info(
+        f"Sent '{email_payload['subject']}' to '{email_payload['to']}' via "
+        f"'{portal_email_url}' with return status of {response.status_code}"
+    )
+
+    # Raise an exception on failure
+    response.raise_for_status()
+
+
+def set_sso_secret():
+    """Grab the SSO secret for sending emails. Die if this fails. No Exception Handling"""
+    global SSO_SECRET
+    ssm_client = boto3.client("secretsmanager")
+    SSO_SECRET = ssm_client.get_secret_value(SecretId=SSO_SECRET_ARN)["SecretString"]
+
+
+def get_cost_data():
+    osl_plus_billing_tags = billing_client.get_cost_and_usage(
+        TimePeriod={"Start": "2026-11-22", "End": "2026-12-03"},  # TODO parameterize
+        Granularity="MONTHLY",
+        Metrics=[
+            "BilledCost",
+        ],
+        GroupBy=[
+            {"Type": "TAG", "Key": "osl-billing"},
+        ],
+    )
+
+    osl_plus_users = [
+        n["Keys"][0].split("/")[-1]
+        for n in osl_plus_billing_tags["ResultsByTime"][0]["Groups"]
+        if "osl-plus/" in n["Keys"][0]
+    ]
+
+    users_costs = {}
+
+    for user in osl_plus_users:
+        user_costs = billing_client.get_cost_and_usage(
+            TimePeriod={
+                "Start": "2026-11-22",
+                "End": "2026-11-30",
+            },  # TODO parameterize
+            # Granularity='DAILY',
+            Granularity="MONTHLY",
+            Filter={
+                "Tags": {
+                    "Key": "osl-billing",
+                    "Values": [f"osl-plus/{user}"],
+                    "MatchOptions": [
+                        "EQUALS",
+                    ],
+                },
+            },
+            Metrics=[
+                "BilledCost",
+            ],
+            GroupBy=[
+                {"Type": "DIMENSION", "Key": "USAGE_TYPE"},
+            ],
+        )
+
+        total = 0
+        costs = {}
+        for n in user_costs["ResultsByTime"][0]["Groups"]:
+            amount = n["Metrics"]["BilledCost"]["Amount"]
+            amount_trimmed = amount[:4] if len(amount) > 3 else amount
+            total = total + float(amount)
+            costs[n["Keys"][0]] = (
+                f"{amount_trimmed} {n['Metrics']['BilledCost']['Unit']}"
+            )
+
+        costs["Total"] = (
+            f"{round(total, 2)}"  # TODO billing total should match AWS (rounding issue?)
+        )
+
+        users_costs[user] = costs
+
+
+def main():
+    set_sso_secret()
+
+    cost_data = get_cost_data()
+
+    email_template = JINJA_LOADER.get_template("usage_report_email.j2")
+    email_template_params = {"cost_data": cost_data}
+    email_payload = {
+        "to": {"username": "osl-admin"},  # TODO send to billing entities
+        "from": {"username": "osl-admin"},
+        "subject": "OpenScienceLab Costs and Usage Report",
+        "html_body": email_template.render(email_template_params),
+    }
+
+    # send email to portal
+    try:
+        send_email_to_portal(email_payload)
+        return True
+    except requests.exceptions.RequestException:
+        logger.exception("There was a problem sending error email, using SNS")
+
+        exception_message = (
+            "Could not send cost data email via Portal:\n\n"
+            f"{json.dumps(cost_data, default=str, indent=2)}"
+        )
+        if SNS_ALERT_TOPIC_ARN:
+            sns_client = boto3.client("sns")
+            sns_client.publish(
+                TopicArn=SNS_ALERT_TOPIC_ARN,
+                Message=exception_message,
+                Subject=f"Exception alert from {CLUSTER_NAME}",
+            )
 
 
 def lambda_handler(_event, _context):
     try:
-        run_main()
+        main()
     except Exception:
         logger.exception("Uncaught Exception:")
 
