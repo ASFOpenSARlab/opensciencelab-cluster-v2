@@ -5,7 +5,7 @@ import pathlib
 
 import json
 import requests
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import boto3
 import jinja2
@@ -37,6 +37,8 @@ JINJA_LOADER = jinja2.Environment(
 )
 
 billing_client = boto3.client("ce")
+
+CADENCE = os.getenv("CADENCE")
 
 TIME_FORMAT = "%Y-%m-%d"
 
@@ -146,9 +148,23 @@ def get_cost_data(start_date: datetime, end_date: datetime) -> dict:
 def main():
     set_sso_secret()
 
+    current_date = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    if not CADENCE:
+        raise ValueError("CADENCE is not set")
+    elif CADENCE.strip() == "WEEKLY":
+        # Check the previous week offset by one day since logs take a day to be available
+        start_date = current_date - timedelta(days=8)
+        end_date = current_date - timedelta(days=1)
+    elif CADENCE.strip() == "MONTHLY":
+        # Run this sometime after the first day of the month to include the last day of last month
+        start_date = current_date.replace(month=current_date.month-1, day=1)
+        end_date = current_date.replace(day=1)
+    else:
+        raise ValueError("CADENCE must be one of ['WEEKLY', 'MONTHLY']")
+
     cost_data = get_cost_data(
-        start_date=datetime.strptime("2026-11-22", TIME_FORMAT),
-        end_date=datetime.strptime("2026-11-30", TIME_FORMAT),
+        start_date=start_date.strftime(TIME_FORMAT),
+        end_date=end_date.strftime(TIME_FORMAT),
     )
 
     email_template = JINJA_LOADER.get_template("usage_report_email.j2")
