@@ -4,6 +4,7 @@ import sys
 
 import json
 import requests
+from datetime import datetime
 
 import boto3
 import jinja2
@@ -36,6 +37,8 @@ JINJA_LOADER = jinja2.Environment(
 
 billing_client = boto3.client("ce")
 
+TIME_FORMAT = '%Y-%m-%d'
+
 
 def send_email_to_portal(email_payload):
     """Proxy an email through portal endpoint"""
@@ -60,9 +63,20 @@ def set_sso_secret():
     SSO_SECRET = ssm_client.get_secret_value(SecretId=SSO_SECRET_ARN)["SecretString"]
 
 
-def get_cost_data():
+def get_cost_data(start_date: datetime, end_date: datetime) -> None:
+    """
+    :param start_date: Inclusive start date for cost search
+    :type start_date: datetime
+
+    :param end_date: Exclusive start date for cost search
+    :type end_date: datetime
+
+    :return: None
+    :rtype: None
+    """
+
     osl_plus_billing_tags = billing_client.get_cost_and_usage(
-        TimePeriod={"Start": "2026-11-22", "End": "2026-12-03"},  # TODO parameterize
+        TimePeriod={"Start": start_date.strftime(TIME_FORMAT), "End": end_date.strftime(TIME_FORMAT)},
         Granularity="MONTHLY",
         Metrics=[
             "BilledCost",
@@ -83,10 +97,9 @@ def get_cost_data():
     for user in osl_plus_users:
         user_costs = billing_client.get_cost_and_usage(
             TimePeriod={
-                "Start": "2026-11-22",
-                "End": "2026-11-30",
-            },  # TODO parameterize
-            # Granularity='DAILY',
+                "Start": start_date.strftime(TIME_FORMAT),
+                "End": end_date.strftime(TIME_FORMAT),
+            },
             Granularity="MONTHLY",
             Filter={
                 "Tags": {
@@ -122,7 +135,10 @@ def get_cost_data():
 def main():
     set_sso_secret()
 
-    cost_data = get_cost_data()
+    cost_data = get_cost_data(
+        start_date=datetime.strptime("2026-11-22", TIME_FORMAT),
+        end_date=datetime.strptime("2026-11-30", TIME_FORMAT),
+    )
 
     email_template = JINJA_LOADER.get_template("usage_report_email.j2")
     email_template_params = {
