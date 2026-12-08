@@ -157,7 +157,7 @@ def main():
         end_date = current_date - timedelta(days=1)
     elif CADENCE.strip() == "MONTHLY":
         # Run this sometime after the first day of the month to include the last day of last month
-        start_date = current_date.replace(month=current_date.month-1, day=1)
+        start_date = current_date.replace(month=current_date.month - 1, day=1)
         end_date = current_date.replace(day=1)
     else:
         raise ValueError("CADENCE must be one of ['WEEKLY', 'MONTHLY']")
