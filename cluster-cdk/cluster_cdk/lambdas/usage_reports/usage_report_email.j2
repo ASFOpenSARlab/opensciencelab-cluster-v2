@@ -5,7 +5,7 @@
         <th>Metric</th>
         <th>Cost</th>
     </tr>
-    {% for user in user_mapping %}
+    {% for user in user_mapping[billing_group_name] %}
         <tr>
             <td>
                 {{ user }}
@@ -15,8 +15,8 @@
             <td>
             </td>
         </tr>
-            {% for metric_name in user_costs[user] %}
-        <tr>
+        {% for metric_name in user_costs[user] %}
+            <tr>
                 <td>
                 </td>
                 <td>
@@ -25,7 +25,8 @@
                 <td>
                     {{ user_costs[user][metric_name] }}
                 </td>
-        </tr>
+            </tr>
+        {% endfor %}
     {% endfor %}
     <tr>
         <td>

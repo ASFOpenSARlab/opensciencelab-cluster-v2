@@ -1,6 +1,7 @@
 import logging
 import os
 import sys
+import pathlib
 
 import json
 import requests
@@ -25,9 +26,9 @@ logging.basicConfig(
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
-current_directory = os.path.abspath(__file__)
+file_directory = pathlib.Path(__file__).parent
 JINJA_LOADER = jinja2.Environment(
-    loader=jinja2.FileSystemLoader(f"{current_directory}/templates/"),
+    loader=jinja2.FileSystemLoader(f"{file_directory}"),
     autoescape=jinja2.select_autoescape(),
     undefined=jinja2.StrictUndefined,
     trim_blocks=True,
@@ -37,7 +38,7 @@ JINJA_LOADER = jinja2.Environment(
 
 billing_client = boto3.client("ce")
 
-TIME_FORMAT = '%Y-%m-%d'
+TIME_FORMAT = "%Y-%m-%d"
 
 
 def send_email_to_portal(email_payload):
@@ -63,7 +64,7 @@ def set_sso_secret():
     SSO_SECRET = ssm_client.get_secret_value(SecretId=SSO_SECRET_ARN)["SecretString"]
 
 
-def get_cost_data(start_date: datetime, end_date: datetime) -> None:
+def get_cost_data(start_date: datetime, end_date: datetime) -> dict:
     """
     :param start_date: Inclusive start date for cost search
     :type start_date: datetime
@@ -76,7 +77,10 @@ def get_cost_data(start_date: datetime, end_date: datetime) -> None:
     """
 
     osl_plus_billing_tags = billing_client.get_cost_and_usage(
-        TimePeriod={"Start": start_date.strftime(TIME_FORMAT), "End": end_date.strftime(TIME_FORMAT)},
+        TimePeriod={
+            "Start": start_date.strftime(TIME_FORMAT),
+            "End": end_date.strftime(TIME_FORMAT),
+        },
         Granularity="MONTHLY",
         Metrics=[
             "BilledCost",
@@ -89,7 +93,7 @@ def get_cost_data(start_date: datetime, end_date: datetime) -> None:
     osl_plus_users = [
         n["Keys"][0].split("/")[-1]
         for n in osl_plus_billing_tags["ResultsByTime"][0]["Groups"]
-        if "osl-plus/" in n["Keys"][0]
+        if f"{CLUSTER_NAME}/" in n["Keys"][0]
     ]
 
     users_costs = {}
@@ -104,7 +108,7 @@ def get_cost_data(start_date: datetime, end_date: datetime) -> None:
             Filter={
                 "Tags": {
                     "Key": "osl-billing",
-                    "Values": [f"osl-plus/{user}"],
+                    "Values": [f"{CLUSTER_NAME}/{user}"],
                     "MatchOptions": [
                         "EQUALS",
                     ],
@@ -120,16 +124,23 @@ def get_cost_data(start_date: datetime, end_date: datetime) -> None:
 
         total = 0
         costs = {}
+
         for n in user_costs["ResultsByTime"][0]["Groups"]:
             amount = float(n["Metrics"]["BilledCost"]["Amount"])
             total = total + float(amount)
-            costs[n["Keys"][0]] = (
-                f"{amount} {n['Metrics']['BilledCost']['Unit']}"
-            )
+            costs[n["Keys"][0]] = f"{amount} {n['Metrics']['BilledCost']['Unit']}"
 
-        costs["Total"] = f"{total}"
+        costs["total"] = total
 
         users_costs[user] = costs
+        users_costs["total"] = (
+            users_costs["total"] + costs["total"]
+            if "total" in users_costs.keys()
+            else costs["total"]
+        )
+
+    logging.info(f"Users Costs: {users_costs}")
+    return users_costs
 
 
 def main():
