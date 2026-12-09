@@ -23,19 +23,19 @@
                     {{ metric_name }}
                 </td>
                 <td>
-                    {{ user_costs[user][metric_name] }}
+                    {{ user_costs[user][metric_name]["cost"] }} {{ user_costs[user][metric_name]["unit"] }}
                 </td>
             </tr>
         {% endfor %}
     {% endfor %}
     <tr>
         <td>
-            TOTAL
+            Total Cost Incurred
         </td>
         <td>
         </td>
         <td>
-            {{ user_costs["total"] }}
+            {{ user_costs["total"]["cost"] }} {{ user_costs["total"]["unit"] }}
         </td>
     </tr>
 

@@ -130,19 +130,50 @@ def get_cost_data(start_date: datetime, end_date: datetime) -> dict:
         for n in user_costs["ResultsByTime"][0]["Groups"]:
             amount = float(n["Metrics"]["BilledCost"]["Amount"])
             total = total + float(amount)
-            costs[n["Keys"][0]] = f"{amount} {n['Metrics']['BilledCost']['Unit']}"
+            costs[n["Keys"][0]] = {
+                "cost": float(n["Metrics"]["BilledCost"]["Amount"]),
+                "unit": n["Metrics"]["BilledCost"]["Unit"],
+            }
 
-        costs["total"] = total
+        first_unit = next(iter(costs.items()))[1]["unit"]
+        units = (
+            first_unit if all([n["unit"] == first_unit for n in costs.values()]) else ""
+        )
+
+        costs["User Total"] = {"cost": round(total, 2), "unit": units}
 
         users_costs[user] = costs
-        users_costs["total"] = (
-            users_costs["total"] + costs["total"]
-            if "total" in users_costs.keys()
-            else costs["total"]
-        )
 
     logging.info(f"Users Costs: {users_costs}")
     return users_costs
+
+
+def send_email(email_template_params, email_template) -> bool | None:
+    email_payload = {
+        "to": {"username": "osl-admin"},  # TODO send to billing entities
+        "from": {"username": "osl-admin"},
+        "subject": "OpenScienceLab Costs and Usage Report",
+        "html_body": email_template.render(email_template_params),
+    }
+
+    # send email to portal
+    try:
+        send_email_to_portal(email_payload)
+        return True
+    except requests.exceptions.RequestException:
+        logger.exception("There was a problem sending error email, using SNS")
+
+        exception_message = (
+            "Could not send cost data email via Portal:\n\n"
+            f"{json.dumps(email_template_params['user_costs'], default=str, indent=2)}"
+        )
+        if SNS_ALERT_TOPIC_ARN:
+            sns_client = boto3.client("sns")
+            sns_client.publish(
+                TopicArn=SNS_ALERT_TOPIC_ARN,
+                Message=exception_message,
+                Subject=f"Exception alert from {CLUSTER_NAME}",
+            )
 
 
 def main():
@@ -163,42 +194,58 @@ def main():
         raise ValueError("CADENCE must be one of ['WEEKLY', 'MONTHLY']")
 
     cost_data = get_cost_data(
-        start_date=start_date.strftime(TIME_FORMAT),
-        end_date=end_date.strftime(TIME_FORMAT),
+        start_date=datetime.strptime("2026-11-22", TIME_FORMAT),
+        end_date=datetime.strptime("2026-11-30", TIME_FORMAT),
     )
 
+    user_mapping = {}
     email_template = JINJA_LOADER.get_template("usage_report_email.j2")
-    email_template_params = {
-        "cost_data": cost_data,
-        "user_mapping": {},
-        "billing_group_name": "",
-        "cluster_name": CLUSTER_NAME,
-    }
-    email_payload = {
-        "to": {"username": "osl-admin"},  # TODO send to billing entities
-        "from": {"username": "osl-admin"},
-        "subject": "OpenScienceLab Costs and Usage Report",
-        "html_body": email_template.render(email_template_params),
-    }
 
-    # send email to portal
-    try:
-        send_email_to_portal(email_payload)
-        return True
-    except requests.exceptions.RequestException:
-        logger.exception("There was a problem sending error email, using SNS")
+    for entity in user_mapping.keys():
+        entity_costs = {
+            username: user_costs
+            for username, user_costs in cost_data.items()
+            if username in user_mapping[entity]
+        }
 
-        exception_message = (
-            "Could not send cost data email via Portal:\n\n"
-            f"{json.dumps(cost_data, default=str, indent=2)}"
-        )
-        if SNS_ALERT_TOPIC_ARN:
-            sns_client = boto3.client("sns")
-            sns_client.publish(
-                TopicArn=SNS_ALERT_TOPIC_ARN,
-                Message=exception_message,
-                Subject=f"Exception alert from {CLUSTER_NAME}",
-            )
+        entity_costs["total"] = {"cost": 0.0, "unit": "USD"}
+        for username, user_costs in entity_costs.items():
+            if username == "total":
+                continue
+            for metric, metric_data in user_costs.items():
+                if metric == "User Total":
+                    continue
+                entity_costs["total"]["cost"] = (
+                    entity_costs["total"]["cost"] + metric_data["cost"]
+                )
+                if not metric_data["unit"] == entity_costs["total"]["unit"]:
+                    entity_costs["total"]["unit"] = ""
+                metric_data["cost"] = round(metric_data["cost"], 2)
+
+        entity_costs["total"]["cost"] = round(entity_costs["total"]["cost"], 2)
+
+        entity_costs_filtered = {
+            username: {
+                metric: metric_data
+                for metric, metric_data in user_costs.items()
+                if metric_data.get("cost", 0) >= 0.01
+            }
+            for username, user_costs in entity_costs.items()
+            if username != "total"
+        }
+        entity_costs_filtered["total"] = entity_costs["total"]
+
+        logging.info(f"Entity Costs: {entity_costs}")
+        logging.info(f"Entity Costs Filtered: {entity_costs_filtered}")
+
+        email_template_params = {
+            "user_costs": entity_costs_filtered,
+            "user_mapping": user_mapping,
+            "billing_group_name": entity,
+            "cluster_name": CLUSTER_NAME,
+        }
+
+        send_email(email_template_params, email_template)
 
 
 def lambda_handler(_event, _context):
