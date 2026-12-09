@@ -4,6 +4,7 @@ import pathlib
 from string import Template
 import json
 import re
+from textwrap import dedent
 
 import requests
 
@@ -861,6 +862,7 @@ class ClusterCdkStack(Stack):
                 ),
             },
             "hub": {
+                "authenticatePrometheus": False,
                 "image": {
                     "name": self.JUPYTER_HUB_IMAGE_PATH,
                     "tag": self.JUPYTER_HUB_IMAGE_TAG,
@@ -999,6 +1001,255 @@ class ClusterCdkStack(Stack):
         self.jupyerhub_helm_chart.node.add_dependency(self.user_storage_class_manifest)
         self.jupyerhub_helm_chart.node.add_dependency(self.db_storage_class_manifest)
         self.jupyerhub_helm_chart.node.add_dependency(self.core_nodegroup)
+
+        #####################################################################
+        #
+        #    Setup CloudWatch Prometheus Agent
+        #
+        #####################################################################
+
+        cwagent_namespace = self.cluster.add_manifest(
+            "CloudWatchPrometheusNamespace",
+            {
+                "apiVersion": "v1",
+                "kind": "Namespace",
+                "metadata": {
+                    "name": "cw-prometheus",
+                    "labels": {"name": "cw-prometheus"},
+                },
+            },
+        )
+
+        cwagent_config = {
+            "agent": {"region": self.region},
+            "logs": {
+                "metrics_collected": {
+                    "prometheus": {
+                        "cluster_name": cluster_name,
+                        "log_group_name": f"/aws/containerinsights/{cluster_name}/prometheus",
+                        "prometheus_config_path": "/etc/prometheusconfig/prometheus.yaml",
+                        "emf_processor": {
+                            "metric_declaration": [
+                                {
+                                    "source_labels": ["job"],
+                                    "label_matcher": "^kubernetes-api-metrics",
+                                    "dimensions": [["Namespace", "ClusterName"]],
+                                    "metric_selectors": [
+                                        "^kubelet_volume_stats_(available_bytes|capacity_bytes|used_bytes)$"
+                                    ],
+                                },
+                                {
+                                    "source_labels": ["job"],
+                                    "label_matcher": "^jupyterhub-metrics",
+                                    "dimensions": [["Namespace", "ClusterName"]],
+                                    "metric_selectors": ["^jupyterhub_.*$"],
+                                },
+                            ]
+                        },
+                    }
+                },
+                "force_flush_interval": 5,
+            },
+        }
+
+        cwagent_config_manifest = self.cluster.add_manifest(
+            "CloudWatchPrometheusAgentConfig",
+            {
+                "apiVersion": "v1",
+                "kind": "ConfigMap",
+                "metadata": {
+                    "name": "prometheus-cwagentconfig",
+                    "namespace": "cw-prometheus",
+                },
+                "data": {
+                    "cwagentconfig.json": json.dumps(cwagent_config, indent=2),
+                },
+            },
+        )
+        cwagent_config_manifest.node.add_dependency(cwagent_namespace)
+
+        prometheus_scrape_config = dedent(
+            f"""
+            global:
+              scrape_interval: 1m
+              scrape_timeout: 10s
+            scrape_configs:
+            - job_name: kubernetes-api-metrics
+              sample_limit: 10000
+              kubernetes_sd_configs:
+              - role: node
+              scheme: https
+              tls_config:
+                ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+              bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+              relabel_configs:
+              - action: labelmap
+                regex: __meta_kubernetes_node_label_(.+)
+              - target_label: __address__
+                replacement: kubernetes.default.svc:443
+              - source_labels: [__meta_kubernetes_node_name]
+                regex: (.+)
+                target_label: __metrics_path__
+                replacement: /api/v1/nodes/${{1}}/proxy/metrics
+            - job_name: jupyterhub-metrics
+              sample_limit: 10000
+              kubernetes_sd_configs:
+              - role: pod
+                namespaces:
+                - {self.K8s_NAMESPACE}
+              relabel_configs:
+              - source_labels: [__meta_kubernetes_pod_label_component]
+                regex: hub
+                action: keep
+              - source_labels: [__meta_kubernetes_pod_ip]
+                target_label: __address__
+                replacement: ${{1}}:8081
+              - target_label: __metrics_path__
+                replacement: /lab/{self.LAB_SHORT_NAME}/hub/metrics
+              - source_labels: [__meta_kubernetes_namespace]
+                target_label: Namespace
+            """
+        )
+
+        prometheus_config_manifest = self.cluster.add_manifest(
+            "CloudWatchPrometheusScrapeConfig",
+            {
+                "apiVersion": "v1",
+                "kind": "ConfigMap",
+                "metadata": {
+                    "name": "prometheus-config",
+                    "namespace": "cw-prometheus",
+                },
+                "data": {"prometheus.yaml": prometheus_scrape_config},
+            },
+        )
+        prometheus_config_manifest.node.add_dependency(cwagent_namespace)
+
+        cwagent_service_account = self.cluster.add_manifest(
+            "CloudWatchPrometheusServiceAccount",
+            {
+                "apiVersion": "v1",
+                "kind": "ServiceAccount",
+                "metadata": {
+                    "name": "cwagent-prometheus",
+                    "namespace": "cw-prometheus",
+                },
+            },
+        )
+        cwagent_service_account.node.add_dependency(cwagent_namespace)
+
+        cwagent_cluster_role = eks.KubernetesManifest(
+            self,
+            "CloudWatchPrometheusClusterRole",
+            cluster=self.cluster,
+            overwrite=True,
+            manifest=[
+                {
+                    "apiVersion": "rbac.authorization.k8s.io/v1",
+                    "kind": "ClusterRole",
+                    "metadata": {"name": "cwagent-prometheus-role"},
+                    "rules": [
+                        {
+                            "apiGroups": [""],
+                            "resources": ["nodes", "nodes/proxy", "pods"],
+                            "verbs": ["get", "list", "watch"],
+                        }
+                    ],
+                }
+            ],
+        )
+
+        cwagent_cluster_role_binding = self.cluster.add_manifest(
+            "CloudWatchPrometheusClusterRoleBinding",
+            {
+                "apiVersion": "rbac.authorization.k8s.io/v1",
+                "kind": "ClusterRoleBinding",
+                "metadata": {"name": "cwagent-prometheus-role-binding"},
+                "subjects": [
+                    {
+                        "kind": "ServiceAccount",
+                        "name": "cwagent-prometheus",
+                        "namespace": "cw-prometheus",
+                    }
+                ],
+                "roleRef": {
+                    "kind": "ClusterRole",
+                    "name": "cwagent-prometheus-role",
+                    "apiGroup": "rbac.authorization.k8s.io",
+                },
+            },
+        )
+        cwagent_cluster_role_binding.node.add_dependency(cwagent_cluster_role)
+        cwagent_cluster_role_binding.node.add_dependency(cwagent_service_account)
+
+        cwagent_deployment = self.cluster.add_manifest(
+            "CloudWatchPrometheusDeployment",
+            {
+                "apiVersion": "apps/v1",
+                "kind": "Deployment",
+                "metadata": {
+                    "name": "cwagent-prometheus",
+                    "namespace": "cw-prometheus",
+                },
+                "spec": {
+                    "replicas": 1,
+                    "selector": {"matchLabels": {"app": "cwagent-prometheus"}},
+                    "template": {
+                        "metadata": {"labels": {"app": "cwagent-prometheus"}},
+                        "spec": {
+                            "containers": [
+                                {
+                                    "name": "cloudwatch-agent",
+                                    "image": "amazon/cloudwatch-agent:1.247354.0b251981",
+                                    "imagePullPolicy": "Always",
+                                    "resources": {
+                                        "limits": {
+                                            "cpu": "1000m",
+                                            "memory": "1000Mi",
+                                        },
+                                        "requests": {
+                                            "cpu": "200m",
+                                            "memory": "200Mi",
+                                        },
+                                    },
+                                    "env": [
+                                        {"name": "CI_VERSION", "value": "k8s/1.3.11"}
+                                    ],
+                                    "volumeMounts": [
+                                        {
+                                            "name": "prometheus-cwagentconfig",
+                                            "mountPath": "/etc/cwagentconfig",
+                                        },
+                                        {
+                                            "name": "prometheus-config",
+                                            "mountPath": "/etc/prometheusconfig",
+                                        },
+                                    ],
+                                }
+                            ],
+                            "volumes": [
+                                {
+                                    "name": "prometheus-cwagentconfig",
+                                    "configMap": {"name": "prometheus-cwagentconfig"},
+                                },
+                                {
+                                    "name": "prometheus-config",
+                                    "configMap": {"name": "prometheus-config"},
+                                },
+                            ],
+                            "terminationGracePeriodSeconds": 60,
+                            "serviceAccountName": "cwagent-prometheus",
+                        },
+                    },
+                },
+            },
+        )
+        cwagent_deployment.node.add_dependency(cwagent_namespace)
+        cwagent_deployment.node.add_dependency(cwagent_config_manifest)
+        cwagent_deployment.node.add_dependency(prometheus_config_manifest)
+        cwagent_deployment.node.add_dependency(cwagent_service_account)
+        cwagent_deployment.node.add_dependency(cwagent_cluster_role_binding)
+        cwagent_deployment.node.add_dependency(self.jupyerhub_helm_chart)
 
         #####################################################################
         #
