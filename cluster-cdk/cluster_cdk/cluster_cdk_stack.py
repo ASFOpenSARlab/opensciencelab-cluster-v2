@@ -220,7 +220,7 @@ class ClusterCdkStack(Stack):
             addon_version="v8.0.1-eksbuild.1",
             cluster=self.cluster,
             configuration_values={
-                "containerInsights": {"enabled": False},
+                "containerInsights": {"enabled": True},
                 "otelPrometheusMonitor": {
                     "enabled": False,
                     "scrapeInterval": "60s",
@@ -229,14 +229,14 @@ class ClusterCdkStack(Stack):
                 "agents": [
                     {"name": "cloudwatch-agent"},
                     {
-                        "name": "opensarlab-prometheus-scraper",
+                        "name": "opensciencelab-prometheus-scraper",
                         "mode": "deployment",
                         "replicas": 1,
                         "nodeSelector": {"opensciencelab.local/node-type": "core"},
                         "config": "default",
                         "otelConfig": {
                             "receivers": {
-                                "prometheus/kubelet-volume-stats": {
+                                "prometheus/opensciencelab": {
                                     "config": {
                                         "global": {
                                             "scrape_interval": "60s",
@@ -276,6 +276,48 @@ class ClusterCdkStack(Stack):
                                                         "target_label": "ClusterName",
                                                         "replacement": cluster_name,
                                                     },
+                                                ],
+                                            },
+                                            {
+                                                "job_name": "kubelet-volume-stats",
+                                                "sample_limit": 10000,
+                                                "kubernetes_sd_configs": [
+                                                    {"role": "node"}
+                                                ],
+                                                "scheme": "https",
+                                                "tls_config": {
+                                                    "ca_file": "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt",
+                                                    "insecure_skip_verify": True,
+                                                },
+                                                "bearer_token_file": "/var/run/secrets/kubernetes.io/serviceaccount/token",
+                                                "relabel_configs": [
+                                                    {
+                                                        "action": "labelmap",
+                                                        "regex": "__meta_kubernetes_node_label_(.+)",
+                                                    },
+                                                    {
+                                                        "target_label": "__address__",
+                                                        "replacement": "kubernetes.default.svc:443",
+                                                    },
+                                                    {
+                                                        "source_labels": [
+                                                            "__meta_kubernetes_node_name"
+                                                        ],
+                                                        "regex": "(.+)",
+                                                        "target_label": "__metrics_path__",
+                                                        "replacement": "/api/v1/nodes/$$$1/proxy/metrics/cadvisor",
+                                                    },
+                                                    {
+                                                        "target_label": "ClusterName",
+                                                        "replacement": cluster_name,
+                                                    },
+                                                ],
+                                                "metric_relabel_configs": [
+                                                    {
+                                                        "source_labels": ["__name__"],
+                                                        "regex": "kubelet_volume_stats_.*",
+                                                        "action": "keep",
+                                                    }
                                                 ],
                                             },
                                             {
@@ -327,10 +369,10 @@ class ClusterCdkStack(Stack):
                                 },
                             },
                             "exporters": {
-                                "awsemf/kubelet-volume-stats": {
+                                "awsemf/opensciencelab": {
                                     "namespace": "ContainerInsights/Prometheus",
                                     "log_group_name": f"/aws/containerinsights/{cluster_name}/prometheus",
-                                    "log_stream_name": "kubernetes-api-metrics",
+                                    "log_stream_name": "opensciencelab-prometheus-scraper",
                                     "dimension_rollup_option": "NoDimensionRollup",
                                     "resource_to_telemetry_conversion": {
                                         "enabled": True
@@ -338,23 +380,32 @@ class ClusterCdkStack(Stack):
                                     "metric_declarations": [
                                         {
                                             "dimensions": [
-                                                ["Namespace", "ClusterName"]
+                                                [
+                                                    "ClusterName",
+                                                    "namespace",
+                                                    "persistentvolumeclaim",
+                                                ]
                                             ],
                                             "metric_name_selectors": [
                                                 "^kubelet_volume_stats_(available_bytes|capacity_bytes|used_bytes)$",
+                                            ],
+                                        },
+                                        {
+                                            "dimensions": [
+                                                ["Namespace", "ClusterName"]
+                                            ],
+                                            "metric_name_selectors": [
                                                 "^jupyterhub_.*$",
                                             ],
-                                        }
+                                        },
                                     ],
                                 }
                             },
                             "service": {
                                 "pipelines": {
-                                    "metrics/kubelet-volume-stats": {
-                                        "receivers": [
-                                            "prometheus/kubelet-volume-stats"
-                                        ],
-                                        "exporters": ["awsemf/kubelet-volume-stats"],
+                                    "metrics/opensciencelab": {
+                                        "receivers": ["prometheus/opensciencelab"],
+                                        "exporters": ["awsemf/opensciencelab"],
                                     }
                                 }
                             },
