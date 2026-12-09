@@ -78,7 +78,7 @@ def get_cost_data(start_date: datetime, end_date: datetime) -> dict:
     :rtype: None
     """
 
-    osl_plus_billing_tags = billing_client.get_cost_and_usage(
+    billing_tags = billing_client.get_cost_and_usage(
         TimePeriod={
             "Start": start_date.strftime(TIME_FORMAT),
             "End": end_date.strftime(TIME_FORMAT),
@@ -92,15 +92,15 @@ def get_cost_data(start_date: datetime, end_date: datetime) -> dict:
         ],
     )
 
-    osl_plus_users = [
+    users = [
         n["Keys"][0].split("/")[-1]
-        for n in osl_plus_billing_tags["ResultsByTime"][0]["Groups"]
+        for n in billing_tags["ResultsByTime"][0]["Groups"]
         if f"{CLUSTER_NAME}/" in n["Keys"][0]
     ]
 
     users_costs = {}
 
-    for user in osl_plus_users:
+    for user in users:
         user_costs = billing_client.get_cost_and_usage(
             TimePeriod={
                 "Start": start_date.strftime(TIME_FORMAT),
