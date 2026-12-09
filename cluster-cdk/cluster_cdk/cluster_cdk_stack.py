@@ -244,41 +244,6 @@ class ClusterCdkStack(Stack):
                                         },
                                         "scrape_configs": [
                                             {
-                                                "job_name": "kubernetes-api-metrics",
-                                                "sample_limit": 10000,
-                                                "kubernetes_sd_configs": [
-                                                    {"role": "node"}
-                                                ],
-                                                "scheme": "https",
-                                                "tls_config": {
-                                                    "ca_file": "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt",
-                                                    "insecure_skip_verify": True,
-                                                },
-                                                "bearer_token_file": "/var/run/secrets/kubernetes.io/serviceaccount/token",
-                                                "relabel_configs": [
-                                                    {
-                                                        "action": "labelmap",
-                                                        "regex": "__meta_kubernetes_node_label_(.+)",
-                                                    },
-                                                    {
-                                                        "target_label": "__address__",
-                                                        "replacement": "kubernetes.default.svc:443",
-                                                    },
-                                                    {
-                                                        "source_labels": [
-                                                            "__meta_kubernetes_node_name"
-                                                        ],
-                                                        "regex": "(.+)",
-                                                        "target_label": "__metrics_path__",
-                                                        "replacement": "/api/v1/nodes/$$$1/proxy/metrics",
-                                                    },
-                                                    {
-                                                        "target_label": "ClusterName",
-                                                        "replacement": cluster_name,
-                                                    },
-                                                ],
-                                            },
-                                            {
                                                 "job_name": "kubelet-volume-stats",
                                                 "sample_limit": 10000,
                                                 "kubernetes_sd_configs": [
