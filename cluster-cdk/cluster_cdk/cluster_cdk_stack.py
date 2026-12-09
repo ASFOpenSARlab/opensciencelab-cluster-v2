@@ -220,6 +220,7 @@ class ClusterCdkStack(Stack):
             addon_version="v8.0.1-eksbuild.1",
             cluster=self.cluster,
             configuration_values={
+                "containerInsights": {"enabled": False},
                 "otelPrometheusMonitor": {
                     "enabled": False,
                     "scrapeInterval": "60s",
@@ -228,9 +229,11 @@ class ClusterCdkStack(Stack):
                 "agents": [
                     {"name": "cloudwatch-agent"},
                     {
-                        "name": "cloudwatch-agent-cluster-scraper",
+                        "name": "opensarlab-prometheus-scraper",
                         "mode": "deployment",
                         "replicas": 1,
+                        "nodeSelector": {"opensciencelab.local/node-type": "core"},
+                        "config": "default",
                         "otelConfig": {
                             "receivers": {
                                 "prometheus/kubelet-volume-stats": {
@@ -267,7 +270,7 @@ class ClusterCdkStack(Stack):
                                                         ],
                                                         "regex": "(.+)",
                                                         "target_label": "__metrics_path__",
-                                                        "replacement": "/api/v1/nodes/$1/proxy/metrics",
+                                                        "replacement": "/api/v1/nodes/$$$1/proxy/metrics",
                                                     },
                                                     {
                                                         "target_label": "ClusterName",
@@ -301,7 +304,7 @@ class ClusterCdkStack(Stack):
                                                             "__meta_kubernetes_pod_ip"
                                                         ],
                                                         "target_label": "__address__",
-                                                        "replacement": "$1:8081",
+                                                        "replacement": "$$$1:8081",
                                                     },
                                                     {
                                                         "target_label": "__metrics_path__",
