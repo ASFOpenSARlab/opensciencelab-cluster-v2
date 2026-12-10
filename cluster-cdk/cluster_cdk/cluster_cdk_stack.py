@@ -1243,14 +1243,17 @@ class ClusterCdkStack(Stack):
             },
         )
 
-        # The NLB is dependent on JupyterHub for the jupyter namespace and on
-        # the load balancer controller for safe cleanup of the AWS load balancer.
+        # The nlb manifest is dependant on jupyterhub for the jupyter namespace.
+        # And is dependent on the load balancer controller to delete the NLB when the coreesponding k8s service is deleted.
+        # Since such relationships are not explicit in the cdk code above, we need to declare the relationships here.
+        # "If the controller pod is deleted before the Ingress object (e.g., during a cdk destroy),
+        #  the Ingress will remain in a "Terminating" state, and the ALB will be orphaned."
         load_balancer_manifest.node.add_dependency(self.core_nodegroup)
         load_balancer_manifest.node.add_dependency(self.jupyerhub_helm_chart)
         load_balancer_manifest.node.add_dependency(alb_sa)
         load_balancer_manifest.node.add_dependency(load_balancer_helm_chart)
 
-        # Since the NLB is created via annotations, get its URL after JupyterHub installation.
+        # Since the NLB is created via annotations, we need to get the url after jupyterhub installation.
         self.nlb_url = self.cluster.get_service_load_balancer_address(
             "proxy-public-loadbalancer",
             namespace=self.K8s_NAMESPACE,
