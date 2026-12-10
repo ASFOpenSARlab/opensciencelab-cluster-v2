@@ -211,8 +211,15 @@ class ClusterCdkStack(Stack):
         ## Look up latest default version of amazon-cloudwatch-observability:
         # aws eks describe-addon-versions \
         #   --addon-name amazon-cloudwatch-observability \
-        #   --kubernetes-version 1.35 \
+        #   --kubernetes-version 1.37 \
         #   --query "addons[0].addonVersions[?compatibilities[0].defaultVersion]"
+        #
+        # What this does is it enables the Cloudwatch Observability addon and configures it to scrape metrics from the kubelet and JupyterHub pods, and send them to CloudWatch.
+        # The general order of operations is that recievers scrape metrics from the kubelet and JupyterHub pods, then exporters send those metrics to CloudWatch.
+        # The service section defines a pipeline that connects the receivers to the exporters.
+        # With containerInsights enabled, the CloudWatch agent will also collect metrics (like CPU and RAM) from the EKS cluster and send them to CloudWatch.
+        # The metrics_relabel_configs section filters the metrics that are sent to CloudWatch, so that only the relevant metrics are sent.
+        # The metric_declarations section defines how the metrics are grouped and named in CloudWatch.
         self.cw_observe_addon = eks.Addon(
             self,
             "CloudwatchObserv",
@@ -257,10 +264,6 @@ class ClusterCdkStack(Stack):
                                                 "bearer_token_file": "/var/run/secrets/kubernetes.io/serviceaccount/token",
                                                 "relabel_configs": [
                                                     {
-                                                        "action": "labelmap",
-                                                        "regex": "__meta_kubernetes_node_label_(.+)",
-                                                    },
-                                                    {
                                                         "target_label": "__address__",
                                                         "replacement": "kubernetes.default.svc:443",
                                                     },
@@ -270,7 +273,7 @@ class ClusterCdkStack(Stack):
                                                         ],
                                                         "regex": "(.+)",
                                                         "target_label": "__metrics_path__",
-                                                        "replacement": "/api/v1/nodes/$$$1/proxy/metrics/cadvisor",
+                                                        "replacement": "/api/v1/nodes/$$$1/proxy/metrics",
                                                     },
                                                     {
                                                         "target_label": "ClusterName",
@@ -280,7 +283,7 @@ class ClusterCdkStack(Stack):
                                                 "metric_relabel_configs": [
                                                     {
                                                         "source_labels": ["__name__"],
-                                                        "regex": "kubelet_volume_stats_.*",
+                                                        "regex": "kubelet_volume_stats_(available_bytes|capacity_bytes|used_bytes|inodes|inodes_free|inodes_used)",
                                                         "action": "keep",
                                                     }
                                                 ],
@@ -308,10 +311,10 @@ class ClusterCdkStack(Stack):
                                                     },
                                                     {
                                                         "source_labels": [
-                                                            "__meta_kubernetes_pod_ip"
+                                                            "__meta_kubernetes_pod_container_port_number"
                                                         ],
-                                                        "target_label": "__address__",
-                                                        "replacement": "$$$1:8081",
+                                                        "regex": "8081",
+                                                        "action": "keep",
                                                     },
                                                     {
                                                         "target_label": "__metrics_path__",
@@ -352,7 +355,7 @@ class ClusterCdkStack(Stack):
                                                 ]
                                             ],
                                             "metric_name_selectors": [
-                                                "^kubelet_volume_stats_(available_bytes|capacity_bytes|used_bytes)$",
+                                                "^kubelet_volume_stats_(available_bytes|capacity_bytes|used_bytes|inodes_free)$",
                                             ],
                                         },
                                         {
