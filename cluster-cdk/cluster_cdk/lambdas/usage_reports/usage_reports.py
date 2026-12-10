@@ -42,6 +42,9 @@ CADENCE = os.getenv("CADENCE")
 
 TIME_FORMAT = "%Y-%m-%d"
 
+USER_MAPPING = os.getenv("USER_MAPPING") or {}
+USAGE_REPORT_CC_EMAILS = os.getenv("USAGE_REPORT_CC_EMAILS") or []
+
 
 def send_email_to_portal(email_payload):
     """Proxy an email through portal endpoint"""
@@ -74,8 +77,8 @@ def get_cost_data(start_date: datetime, end_date: datetime) -> dict:
     :param end_date: Exclusive start date for cost search
     :type end_date: datetime
 
-    :return: None
-    :rtype: None
+    :return: dictionary mapping users to incurred costs
+    :rtype: dict
     """
 
     billing_tags = billing_client.get_cost_and_usage(
@@ -148,10 +151,14 @@ def get_cost_data(start_date: datetime, end_date: datetime) -> dict:
     return users_costs
 
 
-def send_email(email_template_params, email_template) -> bool | None:
+def send_email(email_template_params, email_template, recipient_username: str, cc_emails: list[str] = []) -> bool | None:
     email_payload = {
-        "to": {"username": "osl-admin"},  # TODO send to billing entities
+        "to": {"username": recipient_username},
         "from": {"username": "osl-admin"},
+        "cc": {
+            "username": "osl-admin",
+            "email": cc_emails,
+        },
         "subject": "OpenScienceLab Costs and Usage Report",
         "html_body": email_template.render(email_template_params),
     }
@@ -198,14 +205,13 @@ def main():
         end_date=datetime.strptime("2026-11-30", TIME_FORMAT),
     )
 
-    user_mapping = {}
     email_template = JINJA_LOADER.get_template("usage_report_email.j2")
 
-    for entity in user_mapping.keys():
+    for entity in USER_MAPPING.keys():
         entity_costs = {
             username: user_costs
             for username, user_costs in cost_data.items()
-            if username in user_mapping[entity]
+            if username in USER_MAPPING[entity]
         }
 
         entity_costs["total"] = {"cost": 0.0, "unit": "USD"}
@@ -240,12 +246,18 @@ def main():
 
         email_template_params = {
             "user_costs": entity_costs_filtered,
-            "user_mapping": user_mapping,
+            "user_mapping": USER_MAPPING,
             "billing_group_name": entity,
             "cluster_name": CLUSTER_NAME,
         }
 
-        send_email(email_template_params, email_template)
+        # Assumes entity is an OSL username until OSL-projects are implemented
+        send_email(
+            email_template_params,
+            email_template,
+            entity,
+            cc_emails=USAGE_REPORT_CC_EMAILS,
+        )
 
 
 def lambda_handler(_event, _context):
