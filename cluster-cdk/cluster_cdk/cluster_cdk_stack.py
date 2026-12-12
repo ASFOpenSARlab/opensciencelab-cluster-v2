@@ -214,176 +214,140 @@ class ClusterCdkStack(Stack):
         #   --kubernetes-version 1.37 \
         #   --query "addons[0].addonVersions[?compatibilities[0].defaultVersion]"
         #
-        # What this does is it enables the Cloudwatch Observability addon and configures it to scrape metrics from the kubelet and JupyterHub pods, and send them to CloudWatch.
-        # The general order of operations is that recievers scrape metrics from the kubelet and JupyterHub pods, then exporters send those metrics to CloudWatch.
-        # The service section defines a pipeline that connects the receivers to the exporters.
-        # With containerInsights enabled, the CloudWatch agent will also collect metrics (like CPU and RAM) from the EKS cluster and send them to CloudWatch.
-        # The metrics_relabel_configs section filters the metrics that are sent to CloudWatch, so that only the relevant metrics are sent.
-        # The metric_declarations section defines how the metrics are grouped and named in CloudWatch.
+        # Add-on documentation can be found at https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/eks-observability-addon-configure.html
         self.cw_observe_addon = eks.Addon(
             self,
             "CloudwatchObserv",
             addon_name="amazon-cloudwatch-observability",
             addon_version="v8.0.1-eksbuild.1",
             cluster=self.cluster,
+            # The configuration_values section overrides all default values for the add-on.
             configuration_values={
-                "containerInsights": {"enabled": True},
+                "containerInsights": {"enabled": False},
+                "otelContainerInsights": {"enabled": True},
                 "otelPrometheusMonitor": {
-                    "enabled": False,
-                    "scrapeInterval": "60s",
+                    "enabled": True,
                     "readSecrets": False,
+                    "scrapeInterval": "60s",
+                    "serviceMonitorSelector": {"matchLabels": {"cloudwatch": "true"}},
                 },
-                "agents": [
-                    {"name": "cloudwatch-agent"},
-                    {
-                        "name": "opensciencelab-prometheus-scraper",
-                        "mode": "deployment",
-                        "replicas": 1,
-                        "nodeSelector": {"opensciencelab.local/node-type": "core"},
-                        "config": "default",
-                        "otelConfig": {
-                            "receivers": {
-                                "prometheus/opensciencelab": {
-                                    "config": {
-                                        "global": {
-                                            "scrape_interval": "60s",
-                                            "scrape_timeout": "10s",
-                                        },
-                                        "scrape_configs": [
-                                            {
-                                                "job_name": "kubelet-volume-stats",
-                                                "sample_limit": 10000,
-                                                "kubernetes_sd_configs": [
-                                                    {"role": "node"}
-                                                ],
-                                                "scheme": "https",
-                                                "tls_config": {
-                                                    "ca_file": "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt",
-                                                    "insecure_skip_verify": True,
-                                                },
-                                                "bearer_token_file": "/var/run/secrets/kubernetes.io/serviceaccount/token",
-                                                "relabel_configs": [
-                                                    {
-                                                        "target_label": "__address__",
-                                                        "replacement": "kubernetes.default.svc:443",
-                                                    },
-                                                    {
-                                                        "source_labels": [
-                                                            "__meta_kubernetes_node_name"
-                                                        ],
-                                                        "regex": "(.+)",
-                                                        "target_label": "__metrics_path__",
-                                                        "replacement": "/api/v1/nodes/$$$1/proxy/metrics",
-                                                    },
-                                                    {
-                                                        "target_label": "ClusterName",
-                                                        "replacement": cluster_name,
-                                                    },
-                                                ],
-                                                "metric_relabel_configs": [
-                                                    {
-                                                        "source_labels": ["__name__"],
-                                                        "regex": "kubelet_volume_stats_(available_bytes|capacity_bytes|used_bytes|inodes|inodes_free|inodes_used)",
-                                                        "action": "keep",
-                                                    }
-                                                ],
-                                            },
-                                            {
-                                                "job_name": "jupyterhub-metrics",
-                                                "sample_limit": 10000,
-                                                "kubernetes_sd_configs": [
-                                                    {
-                                                        "role": "pod",
-                                                        "namespaces": {
-                                                            "names": [
-                                                                self.K8s_NAMESPACE
-                                                            ]
-                                                        },
-                                                    }
-                                                ],
-                                                "relabel_configs": [
-                                                    {
-                                                        "source_labels": [
-                                                            "__meta_kubernetes_pod_label_component"
-                                                        ],
-                                                        "regex": "hub",
-                                                        "action": "keep",
-                                                    },
-                                                    {
-                                                        "source_labels": [
-                                                            "__meta_kubernetes_pod_container_port_number"
-                                                        ],
-                                                        "regex": "8081",
-                                                        "action": "keep",
-                                                    },
-                                                    {
-                                                        "target_label": "__metrics_path__",
-                                                        "replacement": f"/lab/{self.LAB_SHORT_NAME}/hub/metrics",
-                                                    },
-                                                    {
-                                                        "source_labels": [
-                                                            "__meta_kubernetes_namespace"
-                                                        ],
-                                                        "target_label": "Namespace",
-                                                    },
-                                                    {
-                                                        "target_label": "ClusterName",
-                                                        "replacement": cluster_name,
-                                                    },
-                                                ],
-                                            },
-                                        ],
-                                    },
-                                },
-                            },
-                            "exporters": {
-                                "awsemf/opensciencelab": {
-                                    "namespace": "ContainerInsights/Prometheus",
-                                    "log_group_name": f"/aws/containerinsights/{cluster_name}/prometheus",
-                                    "log_stream_name": "opensciencelab-prometheus-scraper",
-                                    "dimension_rollup_option": "NoDimensionRollup",
-                                    "resource_to_telemetry_conversion": {
-                                        "enabled": True
-                                    },
-                                    "metric_declarations": [
-                                        {
-                                            "dimensions": [
-                                                [
-                                                    "ClusterName",
-                                                    "namespace",
-                                                    "persistentvolumeclaim",
-                                                ]
-                                            ],
-                                            "metric_name_selectors": [
-                                                "^kubelet_volume_stats_(available_bytes|capacity_bytes|used_bytes|inodes_free)$",
-                                            ],
-                                        },
-                                        {
-                                            "dimensions": [
-                                                ["Namespace", "ClusterName"]
-                                            ],
-                                            "metric_name_selectors": [
-                                                "^jupyterhub_.*$",
-                                            ],
-                                        },
-                                    ],
-                                }
-                            },
-                            "service": {
-                                "pipelines": {
-                                    "metrics/opensciencelab": {
-                                        "receivers": ["prometheus/opensciencelab"],
-                                        "exporters": ["awsemf/opensciencelab"],
-                                    }
-                                }
-                            },
-                        },
+                "otelFilters": {
+                    "namespaces": {
+                        "exclude": [
+                            "autoscaler",
+                        ]
                     },
-                ],
+                    "metricNames": {
+                        "exclude": [
+                            "kube_validatingadmissionpolicy_*",
+                        ]
+                    },
+                },
+                "containerLogs": {"enabled": False},
+                "agents": [{"name": "cloudwatch-agent"}],
             },
         )
 
-        self.cw_observe_addon.node.add_dependency(self.cluster)
+        """
+        Because otelPrometheusMonitor scrapes Prometheus Operator ServiceMonitor and PodMonitor objects (the add-on creates these CRDs if your cluster lacks them), 
+        add a manifest targeting the kubelet service in kube-system. Use metricRelabelings to keep only the PVC volume metrics you want, 
+        preventing high-cardinality kubelet ingestion.
+        
+        https://prometheus-operator.dev/docs/api-reference/api/#monitoring.coreos.com/v1.ServiceMonitor
+        """
+        kubelet_volume_monitor = self.cluster.add_manifest(
+            "KubeletProxyServiceMonitor",
+            {
+                "apiVersion": "monitoring.coreos.com/v1",
+                "kind": "ServiceMonitor",
+                "metadata": {
+                    "name": "kubelet-proxy-metrics",
+                    "namespace": "amazon-cloudwatch",
+                    "labels": {"cloudwatch": "true"},
+                },
+                "spec": {
+                    "namespaceSelector": {"matchNames": ["amazon-cloudwatch"]},
+                    "selector": {
+                        "matchLabels": {
+                            "component": "apiserver",
+                            "provider": "kubernetes",
+                        }
+                    },
+                    "endpoints": [
+                        {
+                            "port": "https",
+                            "scheme": "https",
+                            "interval": "60s",
+                            "bearerTokenFile": "/var/run/secrets/kubernetes.io/serviceaccount/token",
+                            "tlsConfig": {
+                                "caFile": "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt",
+                                "insecureSkipVerify": True,
+                            },
+                            "relabelings": [
+                                {
+                                    "sourceLabels": [
+                                        "__meta_kubernetes_endpoint_node_name"
+                                    ],
+                                    "regex": "(.+)",
+                                    "targetLabel": "__metrics_path__",
+                                    "replacement": "/api/v1/nodes/${1}/proxy/metrics",
+                                },
+                                {
+                                    "targetLabel": "__address__",
+                                    "replacement": "kubernetes.default.svc:443",
+                                },
+                                {
+                                    "target_label": "ClusterName",
+                                    "replacement": cluster_name,
+                                },
+                            ],
+                            "metricRelabelings": [
+                                {
+                                    "sourceLabels": ["__name__"],
+                                    "regex": "kubelet_volume_stats_.*",
+                                    "action": "keep",
+                                }
+                            ],
+                        }
+                    ],
+                },
+            },
+        )
+
+        kubelet_volume_monitor.node.add_dependency(self.cw_observe_addon)
+
+        """
+        Add a second manifest in your jupyter namespace to scrape the hub pod on port 8081. 
+        Adding the "cloudwatch.aws.amazon.com/scraper: cluster-scraper" annotation ensures only the central cluster agent scrapes the hub rather than every node agent.
+
+        https://prometheus-operator.dev/docs/api-reference/api/#monitoring.coreos.com/v1.PodMonitor
+        """
+        jupyterhub_monitor = self.cluster.add_manifest(
+            "JupyterHubPodMonitor",
+            {
+                "apiVersion": "monitoring.coreos.com/v1",
+                "kind": "PodMonitor",
+                "metadata": {
+                    "name": "jupyterhub-metrics",
+                    "namespace": "amazon-cloudwatch",
+                    "labels": {"release": "prometheus"},
+                },
+                "spec": {
+                    "namespaceSelector": {"matchNames": [self.K8s_NAMESPACE]},
+                    "selector": {"matchLabels": {"component": "hub"}},
+                    "podMetricsEndpoints": [
+                        {
+                            "targetPort": 8081,
+                            "path": f"/lab/{self.LAB_SHORT_NAME}/hub/metrics",
+                            "interval": "60s",
+                            "scrapeTimeout": "10s",
+                        }
+                    ],
+                },
+            },
+        )
+
+        jupyterhub_monitor.node.add_dependency(self.cw_observe_addon)
 
         eks.Addon(  # Check if needed
             self,
@@ -1731,7 +1695,7 @@ class ClusterCdkStack(Stack):
         #####################################################################
 
         jupyter_application_log_group_name = (
-            f"/aws/containerinsights/{cluster_name}/application"
+            f"/aws/otel/containerinsights/{cluster_name}/application"
         )
 
         # Cryptnono notifications are looking within the jupyter applications log group
@@ -1839,7 +1803,7 @@ class ClusterCdkStack(Stack):
         #
         #####################################################################
 
-        cw_log_group = "/aws/containerinsights/eml/application"
+        cw_log_group = f"/aws/otel/containerinsights/{self.LAB_SHORT_NAME}/application"
 
         crytnono_query = f"""
             SELECT DISTINCT
