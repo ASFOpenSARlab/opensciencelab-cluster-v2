@@ -8,34 +8,55 @@
     {% for user in user_mapping[billing_group_name] %}
         <tr>
             <td>
-                {{ user }}
+                <b>{{ user }}</b>
             </td>
             <td>
             </td>
             <td>
             </td>
         </tr>
-        {% for metric_name in user_costs[user] %}
+        {% for metric_name in costs[user] %}
+            {% if "BoxUsage" in metric_name %}
+                {% set row_color = "EEDC9B" %}
+            {% elif "EBS" in metric_name %}
+                {% set row_color = "EEB39B" %}
+            {% elif "Total" in metric_name %}
+                {% set row_color = "9BADEE" %}
+            {% else  %}
+                {% set row_color = "D6EE9B" %}
+            {% endif %}
             <tr>
                 <td>
                 </td>
-                <td>
+                <td style="background-color:#{{ row_color }}">
                     {{ metric_name }}
                 </td>
-                <td>
-                    {{ user_costs[user][metric_name]["cost"] }} {{ user_costs[user][metric_name]["unit"] }}
+                <td style="background-color:#{{ row_color }}">
+                    {{ costs[user][metric_name]["cost"] }} {{ costs[user][metric_name]["unit"] }}
                 </td>
             </tr>
         {% endfor %}
     {% endfor %}
+    {% if billing_group_name != "admin" %}  
+        <tr>
+            <td>
+                <b>Total Infrastructure Costs Incurred</b>
+            </td>
+            <td>
+            </td>
+            <td>
+                <b>{{ costs["infra_cost"]["cost"] }} {{ costs["infra_cost"]["unit"] }}</b>
+            </td>
+        </tr>
+    {% endif %}
     <tr>
         <td>
-            Total Cost Incurred
+            <b>Total Cost Incurred</b>
         </td>
         <td>
         </td>
         <td>
-            {{ user_costs["total"]["cost"] }} {{ user_costs["total"]["unit"] }}
+            <b>{{ costs["total"]["cost"] }} {{ costs["total"]["unit"] }}</b>
         </td>
     </tr>
 
