@@ -6,3 +6,4 @@ boto3==1.44.19
 constructs>=10.8.1,<11.0.0
 requests>=2.34.2
 cdk-monitoring-constructs>=11.0.0
+opensarlab-backend>=1.0.6

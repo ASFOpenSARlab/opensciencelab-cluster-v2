@@ -1,26 +1,364 @@
+import json
 import logging
 import os
+import pathlib
 import sys
+from copy import deepcopy
+from datetime import datetime, timedelta
 
-LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
+import boto3
+import jinja2
+import requests
+from opensarlab_backend.auth import encryptedjwt
+
+SSO_SECRET = None
+SSO_SECRET_ARN = os.getenv("SSO_SECRET_ARN")
+LAB_SHORT_NAME = os.getenv("LAB_SHORT_NAME", "UNKNOWN")
+CLUSTER_NAME = os.getenv("CLUSTER_NAME", LAB_SHORT_NAME)
+PORTAL_DOMAIN = os.getenv("PORTAL_DOMAINS", "").split(",")[0].strip()
+SNS_ALERT_TOPIC_ARN = os.getenv("ALERT_SNS_TOPIC_ARN")
 
 logging.basicConfig(
     stream=sys.stdout,
 )
 logger = logging.getLogger()
-logger.setLevel(logging.DEBUG if LOG_LEVEL.lower() == "debug" else logging.INFO)
+logger.setLevel(logging.INFO)
+
+file_directory = pathlib.Path(__file__).parent
+JINJA_LOADER = jinja2.Environment(
+    loader=jinja2.FileSystemLoader(f"{file_directory}"),
+    autoescape=jinja2.select_autoescape(),
+    undefined=jinja2.StrictUndefined,
+    trim_blocks=True,
+    lstrip_blocks=True,
+    keep_trailing_newline=True,
+)
+
+billing_client = boto3.client("ce")
+
+CADENCE = os.getenv("CADENCE")
+
+TIME_FORMAT = "%Y-%m-%d"
+
+USER_MAPPING = json.loads(str(os.getenv("USER_MAPPING") or {}))
+USAGE_REPORT_CC_EMAILS = list(os.getenv("USAGE_REPORT_CC_EMAILS") or [])
 
 
-def run_main() -> None:
+def send_email_to_portal(email_payload):
+    """Proxy an email through portal endpoint"""
+    encrypted_data = encryptedjwt.encrypt(email_payload, sso_token=SSO_SECRET)
+    portal_email_url = f"https://{PORTAL_DOMAIN}/portal/hub/user/email"
+
+    # Send Request
+    response = requests.post(url=portal_email_url, data=encrypted_data, timeout=15)
+    logger.info(
+        f"Sent '{email_payload['subject']}' to '{email_payload['to']}' via "
+        f"'{portal_email_url}' with return status of {response.status_code}"
+    )
+
+    # Raise an exception on failure
+    response.raise_for_status()
+
+
+def set_sso_secret():
+    """Grab the SSO secret for sending emails. Die if this fails. No Exception Handling"""
+    global SSO_SECRET
+    ssm_client = boto3.client("secretsmanager")
+    SSO_SECRET = ssm_client.get_secret_value(SecretId=SSO_SECRET_ARN)["SecretString"]
+
+
+def get_cluster_cost_data(start_date: datetime, end_date: datetime) -> dict:
+    cluster_costs = billing_client.get_cost_and_usage(
+        TimePeriod={
+            "Start": start_date.strftime(TIME_FORMAT),
+            "End": end_date.strftime(TIME_FORMAT),
+        },
+        Granularity="MONTHLY",
+        Filter={
+            "Tags": {
+                "Key": "osl-billing",
+                "Values": [f"{CLUSTER_NAME}"],
+                "MatchOptions": [
+                    "EQUALS",
+                ],
+            },
+        },
+        Metrics=[
+            "BilledCost",
+        ],
+        GroupBy=[
+            {"Type": "DIMENSION", "Key": "USAGE_TYPE"},
+        ],
+    )
+
+    total = 0
+    costs = {}
+    for n in cluster_costs["ResultsByTime"][0]["Groups"]:
+        amount = float(n["Metrics"]["BilledCost"]["Amount"])
+        total = total + float(amount)
+        costs[n["Keys"][0]] = {
+            "cost": float(n["Metrics"]["BilledCost"]["Amount"]),
+            "unit": n["Metrics"]["BilledCost"]["Unit"],
+        }
+
+    first_unit = next(iter(costs.items()))[1]["unit"]
+    units = first_unit if all([n["unit"] == first_unit for n in costs.values()]) else ""
+
+    costs["Cluster Total"] = {"cost": round(total, 2), "unit": units}
+
+    return {CLUSTER_NAME: costs}
+
+
+def get_user_cost_data(start_date: datetime, end_date: datetime) -> dict:
     """
-    Main function to run the usage reports.
+    :param start_date: Inclusive start date for cost search
+    :type start_date: datetime
+
+    :param end_date: Exclusive start date for cost search
+    :type end_date: datetime
+
+    :return: dictionary mapping users to incurred costs
+    :rtype: dict
     """
-    logger.info("Running usage reports...")
+
+    billing_tags = billing_client.get_cost_and_usage(
+        TimePeriod={
+            "Start": start_date.strftime(TIME_FORMAT),
+            "End": end_date.strftime(TIME_FORMAT),
+        },
+        Granularity="MONTHLY",
+        Metrics=[
+            "BilledCost",
+        ],
+        GroupBy=[
+            {"Type": "TAG", "Key": "osl-billing"},
+        ],
+    )
+
+    users = [
+        n["Keys"][0].split("/")[-1]
+        for n in billing_tags["ResultsByTime"][0]["Groups"]
+        if f"{CLUSTER_NAME}/" in n["Keys"][0]
+    ]
+
+    users_costs = {}
+
+    for user in users:
+        user_costs = billing_client.get_cost_and_usage(
+            TimePeriod={
+                "Start": start_date.strftime(TIME_FORMAT),
+                "End": end_date.strftime(TIME_FORMAT),
+            },
+            Granularity="MONTHLY",
+            Filter={
+                "Tags": {
+                    "Key": "osl-billing",
+                    "Values": [f"{CLUSTER_NAME}/{user}"],
+                    "MatchOptions": [
+                        "EQUALS",
+                    ],
+                },
+            },
+            Metrics=[
+                "BilledCost",
+            ],
+            GroupBy=[
+                {"Type": "DIMENSION", "Key": "USAGE_TYPE"},
+            ],
+        )
+
+        total = 0
+        costs = {}
+
+        for n in user_costs["ResultsByTime"][0]["Groups"]:
+            amount = float(n["Metrics"]["BilledCost"]["Amount"])
+            total = total + float(amount)
+            costs[n["Keys"][0]] = {
+                "cost": float(n["Metrics"]["BilledCost"]["Amount"]),
+                "unit": n["Metrics"]["BilledCost"]["Unit"],
+            }
+
+        first_unit = next(iter(costs.items()))[1]["unit"]
+        units = (
+            first_unit if all([n["unit"] == first_unit for n in costs.values()]) else ""
+        )
+
+        costs["User Total"] = {"cost": round(total, 2), "unit": units}
+
+        users_costs[user] = costs
+
+    logging.info(f"Users Costs: {users_costs}")
+    return users_costs
+
+
+def send_email(
+    email_template_params,
+    email_template,
+    recipient_username: str,
+    cc_emails: list[str] = [],
+) -> bool | None:
+    email_payload = {
+        "to": {"username": recipient_username},
+        "from": {"username": "osl-admin"},
+        "cc": {
+            "username": "osl-admin",
+            "email": cc_emails,
+        },
+        "subject": "OpenScienceLab Costs and Usage Report",
+        "html_body": email_template.render(email_template_params),
+    }
+
+    # send email to portal
+    try:
+        send_email_to_portal(email_payload)
+        return True
+    except requests.exceptions.RequestException:
+        logger.exception("There was a problem sending error email, using SNS")
+
+        exception_message = (
+            "Could not send cost data email via Portal:\n\n"
+            f"{json.dumps(email_template_params['user_costs'], default=str, indent=2)}"
+        )
+        if SNS_ALERT_TOPIC_ARN:
+            sns_client = boto3.client("sns")
+            sns_client.publish(
+                TopicArn=SNS_ALERT_TOPIC_ARN,
+                Message=exception_message,
+                Subject=f"Exception alert from {CLUSTER_NAME}",
+            )
+
+
+def main():
+    set_sso_secret()
+
+    current_date = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    if not CADENCE:
+        raise ValueError("CADENCE is not set")
+    elif CADENCE.strip() == "WEEKLY":
+        # Check the previous week offset by one day since logs take a day to be available
+        start_date = current_date - timedelta(days=8)
+        end_date = current_date - timedelta(days=1)
+    elif CADENCE.strip() == "MONTHLY":
+        # Run this sometime after the first day of the month to include the last day of last month
+        start_date = current_date.replace(month=current_date.month - 1, day=1)
+        end_date = current_date.replace(day=1)
+    else:
+        raise ValueError("CADENCE must be one of ['WEEKLY', 'MONTHLY']")
+
+    cost_data = get_user_cost_data(
+        # start_date=start_date,
+        # end_date=end_date,
+        start_date=datetime.strptime("2026-11-22", TIME_FORMAT),
+        end_date=datetime.strptime("2026-11-30", TIME_FORMAT),
+    )
+    cluster_cost_data = get_cluster_cost_data(
+        # start_date=start_date,
+        # end_date=end_date,
+        start_date=datetime.strptime("2026-11-22", TIME_FORMAT),
+        end_date=datetime.strptime("2026-11-30", TIME_FORMAT),
+    )
+
+    if "admin" in USER_MAPPING:
+        USER_MAPPING["admin"].append(CLUSTER_NAME)
+        cost_data = cost_data | cluster_cost_data
+
+    email_template = JINJA_LOADER.get_template("usage_report_email.j2")
+
+    infra_cost = {
+        "cost": float(cluster_cost_data[CLUSTER_NAME]["Cluster Total"]["cost"])
+        / (
+            len(USER_MAPPING.keys()) - 1
+            if "admin" in USER_MAPPING.keys()
+            else len(USER_MAPPING.keys())
+        ),
+        "unit": cluster_cost_data[CLUSTER_NAME]["Cluster Total"]["unit"],
+    }
+
+    for entity in USER_MAPPING.keys():
+        entity_costs = {
+            username: user_costs
+            for username, user_costs in cost_data.items()
+            if username in USER_MAPPING[entity]
+        }
+
+        entity_costs["total"] = {"cost": 0.0, "unit": "USD"}
+        for entity_name, costs in entity_costs.items():
+            if entity_name == "total":
+                continue
+            for metric, metric_data in costs.items():
+                if metric == "User Total" or entity_costs == "Cluster Total":
+                    continue
+                entity_costs["total"]["cost"] = (
+                    entity_costs["total"]["cost"] + metric_data["cost"]
+                )
+                if not metric_data["unit"] == entity_costs["total"]["unit"]:
+                    entity_costs["total"]["unit"] = ""
+                metric_data["cost"] = round(metric_data["cost"], 2)
+
+        if entity != "admin":
+            entity_costs["infra_cost"] = infra_cost
+            entity_costs["total"]["cost"] = (
+                entity_costs["total"]["cost"] + infra_cost["cost"]
+            )
+
+        entity_costs["total"]["cost"] = round(entity_costs["total"]["cost"], 2)
+
+        entity_costs_filtered = {
+            username: {
+                metric: metric_data
+                for metric, metric_data in user_costs.items()
+                if metric_data.get("cost", 0) >= 0.01
+            }
+            for username, user_costs in entity_costs.items()
+            if any([True for n in USER_MAPPING.values() if username in n])
+        }
+
+        for entity_name, user_data in entity_costs_filtered.items():
+            if entity_name == "total":
+                continue
+            for _, metric_data in user_data.items():
+                metric_data["cost"] = f"{metric_data['cost']:.2f}"
+
+        entity_costs_filtered["total"] = entity_costs["total"]
+
+        if entity != "admin":
+            entity_costs_filtered["infra_cost"] = deepcopy(infra_cost)
+            entity_costs_filtered["infra_cost"]["cost"] = (
+                f"{entity_costs_filtered['infra_cost']['cost']:.2f}"
+            )
+
+        entity_costs_filtered["total"]["cost"] = (
+            f"{entity_costs_filtered['total']['cost']:.2f}"
+        )
+
+        active_users = {
+            cost_entity: [
+                user
+                for user in USER_MAPPING[cost_entity]
+                if user in entity_costs_filtered
+            ]
+            for cost_entity in USER_MAPPING
+        }
+
+        email_template_params = {
+            "costs": entity_costs_filtered,
+            "user_mapping": active_users,
+            "billing_group_name": entity,
+            "cluster_name": CLUSTER_NAME,
+        }
+
+        # Assumes entity is an OSL username until OSL-projects are implemented
+        send_email(
+            email_template_params,
+            email_template,
+            entity,
+            cc_emails=USAGE_REPORT_CC_EMAILS,
+        )
 
 
 def lambda_handler(_event, _context):
     try:
-        run_main()
+        main()
     except Exception:
         logger.exception("Uncaught Exception:")
 
