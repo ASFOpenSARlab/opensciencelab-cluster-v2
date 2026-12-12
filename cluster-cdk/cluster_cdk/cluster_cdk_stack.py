@@ -224,11 +224,15 @@ class ClusterCdkStack(Stack):
             # The configuration_values section overrides all default values for the add-on.
             configuration_values={
                 "containerInsights": {"enabled": False},
+                # Collects node, pod, and PVC volume metrics natively via OTLP without extra RBAC
                 "otelContainerInsights": {"enabled": True},
+                # Scrapes PodMonitor/ServiceMonitor targets labeled cloudwatch=true
                 "otelPrometheusMonitor": {
                     "enabled": True,
                     "readSecrets": False,
                     "scrapeInterval": "60s",
+                    "podMonitorSelector": {"matchLabels": {"cloudwatch": "true"}},
+                    # Keeping "serviceMonitorSelector": {"matchLabels": {"cloudwatch": "true"}} ensures that zero ServiceMonitor targets are scraped.
                     "serviceMonitorSelector": {"matchLabels": {"cloudwatch": "true"}},
                 },
                 "otelFilters": {
@@ -237,11 +241,11 @@ class ClusterCdkStack(Stack):
                             "autoscaler",
                         ]
                     },
-                    "metricNames": {
-                        "exclude": [
-                            "kube_validatingadmissionpolicy_*",
-                        ]
-                    },
+                    # "metricNames": {
+                    #     "exclude": [
+                    #         "kube_validatingadmissionpolicy_*",
+                    #     ]
+                    # },
                 },
                 "containerLogs": {"enabled": False},
                 "agents": [{"name": "cloudwatch-agent"}],
@@ -249,75 +253,7 @@ class ClusterCdkStack(Stack):
         )
 
         """
-        Because otelPrometheusMonitor scrapes Prometheus Operator ServiceMonitor and PodMonitor objects (the add-on creates these CRDs if your cluster lacks them), 
-        add a manifest targeting the kubelet service in kube-system. Use metricRelabelings to keep only the PVC volume metrics you want, 
-        preventing high-cardinality kubelet ingestion.
-        
-        https://prometheus-operator.dev/docs/api-reference/api/#monitoring.coreos.com/v1.ServiceMonitor
-        """
-        kubelet_volume_monitor = self.cluster.add_manifest(
-            "KubeletProxyServiceMonitor",
-            {
-                "apiVersion": "monitoring.coreos.com/v1",
-                "kind": "ServiceMonitor",
-                "metadata": {
-                    "name": "kubelet-proxy-metrics",
-                    "namespace": "amazon-cloudwatch",
-                    "labels": {"cloudwatch": "true"},
-                },
-                "spec": {
-                    "namespaceSelector": {"matchNames": ["amazon-cloudwatch"]},
-                    "selector": {
-                        "matchLabels": {
-                            "component": "apiserver",
-                            "provider": "kubernetes",
-                        }
-                    },
-                    "endpoints": [
-                        {
-                            "port": "https",
-                            "scheme": "https",
-                            "interval": "60s",
-                            "bearerTokenFile": "/var/run/secrets/kubernetes.io/serviceaccount/token",
-                            "tlsConfig": {
-                                "caFile": "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt",
-                                "insecureSkipVerify": True,
-                            },
-                            "relabelings": [
-                                {
-                                    "sourceLabels": [
-                                        "__meta_kubernetes_endpoint_node_name"
-                                    ],
-                                    "regex": "(.+)",
-                                    "targetLabel": "__metrics_path__",
-                                    "replacement": "/api/v1/nodes/${1}/proxy/metrics",
-                                },
-                                {
-                                    "targetLabel": "__address__",
-                                    "replacement": "kubernetes.default.svc:443",
-                                },
-                                {
-                                    "target_label": "ClusterName",
-                                    "replacement": cluster_name,
-                                },
-                            ],
-                            "metricRelabelings": [
-                                {
-                                    "sourceLabels": ["__name__"],
-                                    "regex": "kubelet_volume_stats_.*",
-                                    "action": "keep",
-                                }
-                            ],
-                        }
-                    ],
-                },
-            },
-        )
-
-        kubelet_volume_monitor.node.add_dependency(self.cw_observe_addon)
-
-        """
-        Add a second manifest in your jupyter namespace to scrape the hub pod on port 8081. 
+        Add a manifest to scrape the hub pod on port 8081.
         Adding the "cloudwatch.aws.amazon.com/scraper: cluster-scraper" annotation ensures only the central cluster agent scrapes the hub rather than every node agent.
 
         https://prometheus-operator.dev/docs/api-reference/api/#monitoring.coreos.com/v1.PodMonitor
@@ -330,14 +266,14 @@ class ClusterCdkStack(Stack):
                 "metadata": {
                     "name": "jupyterhub-metrics",
                     "namespace": "amazon-cloudwatch",
-                    "labels": {"release": "prometheus"},
+                    "labels": {"cloudwatch": "true"},
                 },
                 "spec": {
                     "namespaceSelector": {"matchNames": [self.K8s_NAMESPACE]},
                     "selector": {"matchLabels": {"component": "hub"}},
                     "podMetricsEndpoints": [
                         {
-                            "targetPort": 8081,
+                            "port": "http",
                             "path": f"/lab/{self.LAB_SHORT_NAME}/hub/metrics",
                             "interval": "60s",
                             "scrapeTimeout": "10s",
