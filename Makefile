@@ -222,7 +222,7 @@ run-usage-lambda: bundle-lambda-deps bundle-dev-lambda-deps
 test: cluster-test lambda-test
 
 .PHONY := cluster-test
-cluster-test: remove-cdk-out validate-env install-reqs
+cluster-test: remove-cdk-out install-reqs
 	@echo "NOT IMPLEMENTED. Running tests for Cluster (${LAB_SHORT_NAME})"
 
 .PHONY := lambda-test

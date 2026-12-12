@@ -42,8 +42,8 @@ CADENCE = os.getenv("CADENCE")
 
 TIME_FORMAT = "%Y-%m-%d"
 
-USER_MAPPING = os.getenv("USER_MAPPING") or {}
-USAGE_REPORT_CC_EMAILS = os.getenv("USAGE_REPORT_CC_EMAILS") or []
+USER_MAPPING = json.loads(str(os.getenv("USER_MAPPING") or {}))
+USAGE_REPORT_CC_EMAILS = list(os.getenv("USAGE_REPORT_CC_EMAILS") or [])
 
 
 def send_email_to_portal(email_payload):
@@ -201,6 +201,8 @@ def main():
         raise ValueError("CADENCE must be one of ['WEEKLY', 'MONTHLY']")
 
     cost_data = get_cost_data(
+        # start_date=start_date,
+        # end_date=end_date,
         start_date=datetime.strptime("2026-11-22", TIME_FORMAT),
         end_date=datetime.strptime("2026-11-30", TIME_FORMAT),
     )
