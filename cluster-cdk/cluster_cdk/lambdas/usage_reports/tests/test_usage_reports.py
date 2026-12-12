@@ -1,5 +1,4 @@
-import pytest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 import importlib
 import json
 
@@ -28,9 +27,6 @@ GET_COST_DATA_MOCK_DATA = {
 }
 
 class TestUsageReport:
-    # def setup_env(self, monkeypatch):
-    #     monkeypatch.setenv("LAB_SHORT_NAME", "MOCKLAB")
-
     def test_send_email_to_portal(self, monkeypatch):
         import usage_reports
         monkeypatch.setenv("LAB_SHORT_NAME", "MOCKLAB")
