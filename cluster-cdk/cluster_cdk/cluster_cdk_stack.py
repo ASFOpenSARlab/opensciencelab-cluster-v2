@@ -211,17 +211,79 @@ class ClusterCdkStack(Stack):
         ## Look up latest default version of amazon-cloudwatch-observability:
         # aws eks describe-addon-versions \
         #   --addon-name amazon-cloudwatch-observability \
-        #   --kubernetes-version 1.35 \
+        #   --kubernetes-version 1.37 \
         #   --query "addons[0].addonVersions[?compatibilities[0].defaultVersion]"
+        #
+        # Add-on documentation can be found at https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/eks-observability-addon-configure.html
         self.cw_observe_addon = eks.Addon(
             self,
             "CloudwatchObserv",
             addon_name="amazon-cloudwatch-observability",
-            addon_version="v7.0.1-eksbuild.1",
+            addon_version="v8.0.1-eksbuild.1",
             cluster=self.cluster,
+            # The configuration_values section overrides all default values for the add-on.
+            configuration_values={
+                "containerInsights": {"enabled": False},
+                # Collects node, pod, and PVC volume metrics natively via OTLP without extra RBAC
+                "otelContainerInsights": {"enabled": True},
+                # Scrapes PodMonitor/ServiceMonitor targets labeled cloudwatch=true
+                "otelPrometheusMonitor": {
+                    "enabled": True,
+                    "readSecrets": False,
+                    "scrapeInterval": "60s",
+                    "podMonitorSelector": {"matchLabels": {"cloudwatch": "true"}},
+                    # Keeping "serviceMonitorSelector": {"matchLabels": {"cloudwatch": "true"}} ensures that zero ServiceMonitor targets are scraped.
+                    "serviceMonitorSelector": {"matchLabels": {"cloudwatch": "true"}},
+                },
+                "otelFilters": {
+                    "namespaces": {
+                        "exclude": [
+                            "autoscaler",
+                        ]
+                    },
+                    # "metricNames": {
+                    #     "exclude": [
+                    #         "kube_validatingadmissionpolicy_*",
+                    #     ]
+                    # },
+                },
+                "containerLogs": {"enabled": False},
+                "agents": [{"name": "cloudwatch-agent"}],
+            },
         )
 
-        self.cw_observe_addon.node.add_dependency(self.cluster)
+        """
+        Add a manifest to scrape the hub pod on port 8081.
+        Adding the "cloudwatch.aws.amazon.com/scraper: cluster-scraper" annotation ensures only the central cluster agent scrapes the hub rather than every node agent.
+
+        https://prometheus-operator.dev/docs/api-reference/api/#monitoring.coreos.com/v1.PodMonitor
+        """
+        jupyterhub_monitor = self.cluster.add_manifest(
+            "JupyterHubPodMonitor",
+            {
+                "apiVersion": "monitoring.coreos.com/v1",
+                "kind": "PodMonitor",
+                "metadata": {
+                    "name": "jupyterhub-metrics",
+                    "namespace": "amazon-cloudwatch",
+                    "labels": {"cloudwatch": "true"},
+                },
+                "spec": {
+                    "namespaceSelector": {"matchNames": [self.K8s_NAMESPACE]},
+                    "selector": {"matchLabels": {"component": "hub"}},
+                    "podMetricsEndpoints": [
+                        {
+                            "port": "http",
+                            "path": f"/lab/{self.LAB_SHORT_NAME}/hub/metrics",
+                            "interval": "60s",
+                            "scrapeTimeout": "10s",
+                        }
+                    ],
+                },
+            },
+        )
+
+        jupyterhub_monitor.node.add_dependency(self.cw_observe_addon)
 
         eks.Addon(  # Check if needed
             self,
@@ -861,6 +923,7 @@ class ClusterCdkStack(Stack):
                 ),
             },
             "hub": {
+                "authenticatePrometheus": False,
                 "image": {
                     "name": self.JUPYTER_HUB_IMAGE_PATH,
                     "tag": self.JUPYTER_HUB_IMAGE_TAG,
@@ -1568,7 +1631,7 @@ class ClusterCdkStack(Stack):
         #####################################################################
 
         jupyter_application_log_group_name = (
-            f"/aws/containerinsights/{cluster_name}/application"
+            f"/aws/otel/containerinsights/{cluster_name}/application"
         )
 
         # Cryptnono notifications are looking within the jupyter applications log group
@@ -1676,7 +1739,7 @@ class ClusterCdkStack(Stack):
         #
         #####################################################################
 
-        cw_log_group = "/aws/containerinsights/eml/application"
+        cw_log_group = f"/aws/otel/containerinsights/{self.LAB_SHORT_NAME}/application"
 
         crytnono_query = f"""
             SELECT DISTINCT
