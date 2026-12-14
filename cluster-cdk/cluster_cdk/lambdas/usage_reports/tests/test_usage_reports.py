@@ -1,8 +1,7 @@
-from unittest.mock import patch
 import importlib
 import json
-
 from datetime import datetime
+from unittest.mock import patch
 
 USER_MAPPING_MOCK_DATA = {
     "admin": ["superuser"],

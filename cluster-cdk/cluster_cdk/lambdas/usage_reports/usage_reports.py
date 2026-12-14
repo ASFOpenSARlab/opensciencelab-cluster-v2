@@ -187,7 +187,7 @@ def get_user_cost_data(start_date: datetime, end_date: datetime) -> dict:
 
         users_costs[user] = costs
 
-    logging.info(f"Users Costs: {json.dumps(users_costs)}")
+    logger.info(f"Users Costs: {json.dumps(users_costs)}")
     return users_costs
 
 
