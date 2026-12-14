@@ -40,8 +40,8 @@ CADENCE = os.getenv("CADENCE")
 
 TIME_FORMAT = "%Y-%m-%d"
 
-USER_MAPPING = json.loads(str(os.getenv("USER_MAPPING") or {}))
-USAGE_REPORT_CC_EMAILS = list(os.getenv("USAGE_REPORT_CC_EMAILS") or [])
+USER_MAPPING = json.loads(str(os.getenv("USER_MAPPING", {})))
+USAGE_REPORT_CC_EMAILS = (os.getenv("USAGE_REPORT_CC_EMAILS", "")).split(",")
 
 
 def send_email_to_portal(email_payload):
@@ -187,7 +187,7 @@ def get_user_cost_data(start_date: datetime, end_date: datetime) -> dict:
 
         users_costs[user] = costs
 
-    logging.info(f"Users Costs: {users_costs}")
+    logging.info(f"Users Costs: {json.dumps(users_costs)}")
     return users_costs
 
 
@@ -202,11 +202,13 @@ def send_email(
         "from": {"username": "osl-admin"},
         "cc": {
             "username": "osl-admin",
-            "email": cc_emails,
         },
         "subject": "OpenScienceLab Costs and Usage Report",
         "html_body": email_template.render(email_template_params),
     }
+
+    if len(cc_emails) > 0:
+        email_payload["cc"]["email"] = cc_emails
 
     # send email to portal
     try:
@@ -217,7 +219,7 @@ def send_email(
 
         exception_message = (
             "Could not send cost data email via Portal:\n\n"
-            f"{json.dumps(email_template_params['user_costs'], default=str, indent=2)}"
+            f"{json.dumps(email_template_params, default=str, indent=2)}"
         )
         if SNS_ALERT_TOPIC_ARN:
             sns_client = boto3.client("sns")
@@ -246,14 +248,14 @@ def main():
         raise ValueError("CADENCE must be one of ['WEEKLY', 'MONTHLY']")
 
     cost_data = get_user_cost_data(
-        # start_date=start_date,
-        # end_date=end_date,
+        # start_date=start_date, TODO remove me
+        # end_date=end_date, TODO remove me
         start_date=datetime.strptime("2026-11-22", TIME_FORMAT),
         end_date=datetime.strptime("2026-11-30", TIME_FORMAT),
     )
     cluster_cost_data = get_cluster_cost_data(
-        # start_date=start_date,
-        # end_date=end_date,
+        # start_date=start_date, TODO remove me
+        # end_date=end_date, TODO remove me
         start_date=datetime.strptime("2026-11-22", TIME_FORMAT),
         end_date=datetime.strptime("2026-11-30", TIME_FORMAT),
     )
