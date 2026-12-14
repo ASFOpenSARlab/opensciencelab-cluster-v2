@@ -248,16 +248,12 @@ def main():
         raise ValueError("CADENCE must be one of ['WEEKLY', 'MONTHLY']")
 
     cost_data = get_user_cost_data(
-        # start_date=start_date, TODO remove me
-        # end_date=end_date, TODO remove me
-        start_date=datetime.strptime("2026-11-22", TIME_FORMAT),
-        end_date=datetime.strptime("2026-11-30", TIME_FORMAT),
+        start_date=start_date,
+        end_date=end_date,
     )
     cluster_cost_data = get_cluster_cost_data(
-        # start_date=start_date, TODO remove me
-        # end_date=end_date, TODO remove me
-        start_date=datetime.strptime("2026-11-22", TIME_FORMAT),
-        end_date=datetime.strptime("2026-11-30", TIME_FORMAT),
+        start_date=start_date,
+        end_date=end_date,
     )
 
     if "admin" in USER_MAPPING:
