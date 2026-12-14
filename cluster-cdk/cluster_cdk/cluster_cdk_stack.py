@@ -1249,17 +1249,17 @@ class ClusterCdkStack(Stack):
             }
 
             usage_report_lambdas = {
-                "MONTHLY" : {
+                "MONTHLY": {
                     "lambda": ...,
                     "cron": ...,
-                    "schedule": self.USAGE_REPORTS_MONTHLY_CRON_SCHEDULE
+                    "schedule": self.USAGE_REPORTS_MONTHLY_CRON_SCHEDULE,
                 },
             }
             if self.USAGE_REPORTS_WEEKLY_CRON_SCHEDULE:
                 usage_report_lambdas["WEEKLY"] = {
                     "lambda": ...,
                     "cron": ...,
-                    "schedule": self.USAGE_REPORTS_WEEKLY_CRON_SCHEDULE
+                    "schedule": self.USAGE_REPORTS_WEEKLY_CRON_SCHEDULE,
                 }
 
             for cadence in usage_report_lambdas:
@@ -1294,7 +1294,7 @@ class ClusterCdkStack(Stack):
                     schedule=events.Schedule.expression(
                         f"cron({self.USAGE_REPORTS_CRON_SCHEDULE})"
                     ),
-                    targets=[targets.LambdaFunction(usage_reports_lambda)]
+                    targets=[targets.LambdaFunction(usage_reports_lambda)],
                 )
 
                 usage_report_lambdas[cadence]["lambda"] = usage_reports_lambda
