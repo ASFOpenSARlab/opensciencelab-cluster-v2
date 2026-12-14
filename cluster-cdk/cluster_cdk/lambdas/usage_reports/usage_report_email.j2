@@ -1,4 +1,15 @@
-<p>The following are costs incurred by '{{ billing_group_name }}' for lab '{{ cluster_name }}':</p>
+<p>This is a notice of costs incurred by '{{ billing_group_name }}' for lab '{{ cluster_name }}'.</p>
+<p>This notification is not an invoice or request for payment. Please look out for a separate invoice at the beginning of the month.</p>
+<p>If you have any questions about your costs or resources used, please reach out and we will help you understand your resource usage.</p>
+
+<p>In the table below:
+    <ul>
+        <li> Red corrosponds to data storage (volumes and snapshots)
+        <li> Yellow corrosponds to compute costs (which instance types are running)
+        <li> Green is other costs (usually networking)
+        <li> Infrastructure costs are constant while the cluster is running -- if you don't access the cluster during a month, you will still incur an Infrastructure fee
+    </ul>
+</p>
 <table>
     <tr>
         <th>User</th>
