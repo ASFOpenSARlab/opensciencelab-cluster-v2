@@ -345,12 +345,19 @@ def main():
             "cluster_name": CLUSTER_NAME,
         }
 
-        # Assumes entity is an OSL username until OSL-projects are implemented
+        cc_emails = USAGE_REPORT_CC_EMAILS
+        recipient = "osl-admin"
+        if len(USER_MAPPING[entity]) == 1:
+            recipient = USER_MAPPING[entity][0]
+        if len(USER_MAPPING[entity]) > 1:
+            recipient = USER_MAPPING[entity][0]
+            cc_emails = USAGE_REPORT_CC_EMAILS + USER_MAPPING[entity][1:]
+
         send_email(
             email_template_params,
             email_template,
-            entity,
-            cc_emails=USAGE_REPORT_CC_EMAILS,
+            recipient,
+            cc_emails=cc_emails,
         )
 
 
