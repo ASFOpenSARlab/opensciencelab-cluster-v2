@@ -195,13 +195,14 @@ def send_email(
     email_template_params,
     email_template,
     recipient_username: str,
+    cc_users: list[str] = [],
     cc_emails: list[str] = [],
 ) -> bool | None:
     email_payload = {
         "to": {"username": recipient_username},
         "from": {"username": "osl-admin"},
         "cc": {
-            "username": "osl-admin",
+            "username": cc_users,
         },
         "subject": "OpenScienceLab Costs and Usage Report",
         "html_body": email_template.render(email_template_params),
@@ -345,19 +346,20 @@ def main():
             "cluster_name": CLUSTER_NAME,
         }
 
-        cc_emails = USAGE_REPORT_CC_EMAILS
+        cc_users = ["osl-admin"]
         recipient = "osl-admin"
         if len(USER_MAPPING[entity]) == 1:
             recipient = USER_MAPPING[entity][0]
         if len(USER_MAPPING[entity]) > 1:
             recipient = USER_MAPPING[entity][0]
-            cc_emails = USAGE_REPORT_CC_EMAILS + USER_MAPPING[entity][1:]
+            cc_users = cc_users + USER_MAPPING[entity][1:]
 
         send_email(
             email_template_params,
             email_template,
             recipient,
-            cc_emails=cc_emails,
+            cc_users=cc_users,
+            cc_emails=USAGE_REPORT_CC_EMAILS,
         )
 
 
