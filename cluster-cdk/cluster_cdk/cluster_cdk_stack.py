@@ -232,8 +232,10 @@ class ClusterCdkStack(Stack):
                     "readSecrets": False,
                     "scrapeInterval": "60s",
                     "podMonitorSelector": {"matchLabels": {"cloudwatch": "true"}},
-                    # Keeping "serviceMonitorSelector": {"matchLabels": {"cloudwatch": "true"}} ensures that zero ServiceMonitor targets are scraped.
-                    "serviceMonitorSelector": {"matchLabels": {"cloudwatch": "true"}},
+                    # Keeping "serviceMonitorSelector": {"matchLabels": {"thisshouldnotbefoundqwqwqwq": "true"}} ensures that zero ServiceMonitor targets are scraped.
+                    "serviceMonitorSelector": {
+                        "matchLabels": {"thisshouldnotbefoundqwqwqwq": "true"}
+                    },
                 },
                 "otelFilters": {
                     "namespaces": {
@@ -249,6 +251,42 @@ class ClusterCdkStack(Stack):
                 },
                 "containerLogs": {"enabled": False},
                 "agents": [{"name": "cloudwatch-agent"}],
+                "agent": {
+                    "otelConfig": {
+                        "extensions": {
+                            "sigv4auth": {
+                                "region": self.region,
+                                "service": "monitoring",
+                            }
+                        },
+                        "receivers": {
+                            "kubeletstats": {
+                                "collection_interval": "60s",
+                                "auth_type": "serviceAccount",
+                                "endpoint": "https://${env:HOST_IP}:10250",
+                                "insecure_skip_verify": True,
+                                "metric_groups": ["volume"],
+                            }
+                        },
+                        "exporters": {
+                            "otlphttp/volumes": {
+                                "endpoint": f"https://monitoring.{self.region}.amazonaws.com",
+                                "auth": {
+                                    "authenticator": "sigv4auth",
+                                },
+                            }
+                        },
+                        "service": {
+                            "extensions": ["sigv4auth"],
+                            "pipelines": {
+                                "metrics/volumes": {
+                                    "receivers": ["kubeletstats"],
+                                    "exporters": ["otlphttp/volumes"],
+                                }
+                            },
+                        },
+                    }
+                },
             },
         )
 
@@ -1674,7 +1712,7 @@ class ClusterCdkStack(Stack):
             metric_namespace=f"{cluster_name}-Cryptnono",
             metric_name="Cryptnono Kill Event Count",
             filter_pattern=logs.FilterPattern.literal(
-                '{ ( $.log_processed.action = "killed" && $.kubernetes.container_name = "execwhacker" ) }'
+                '{ ( $.resource.attributes.k8s.container.name = "execwhacker" && $.body = "*\\"action\\": \\"killed\\"*" ) }'
             ),
             metric_value="1",  # Increment by 1 for every single match
             unit=cloudwatch.Unit.COUNT,
