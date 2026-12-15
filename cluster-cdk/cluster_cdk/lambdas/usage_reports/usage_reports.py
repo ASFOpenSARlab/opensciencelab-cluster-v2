@@ -195,6 +195,7 @@ def send_email(
     email_template_params,
     email_template,
     recipient_username: str,
+    billing_timespan: str,
     cc_users: list[str] = [],
     cc_emails: list[str] = [],
 ) -> bool | None:
@@ -204,7 +205,7 @@ def send_email(
         "cc": {
             "username": cc_users,
         },
-        "subject": "OpenScienceLab Costs and Usage Report",
+        "subject": f"OpenScienceLab Costs and Usage Report {billing_timespan}",
         "html_body": email_template.render(email_template_params),
     }
 
@@ -241,10 +242,14 @@ def main():
         # Check the previous week offset by one day since logs take a day to be available
         start_date = current_date - timedelta(days=8)
         end_date = current_date - timedelta(days=1)
+        timespan = "week"
+        time_str = start_date.strftime("%b %-d, %Y")
     elif CADENCE.strip() == "MONTHLY":
         # Run this sometime after the first day of the month to include the last day of last month
         start_date = current_date.replace(month=current_date.month - 1, day=1)
         end_date = current_date.replace(day=1)
+        timespan = "month"
+        time_str = start_date.strftime("%B %Y")
     else:
         raise ValueError("CADENCE must be one of ['WEEKLY', 'MONTHLY']")
 
@@ -344,6 +349,8 @@ def main():
             "user_mapping": active_users,
             "billing_group_name": entity,
             "cluster_name": CLUSTER_NAME,
+            "timespan": timespan,
+            "time_str": time_str,
         }
 
         cc_users = ["osl-admin"]
@@ -358,6 +365,7 @@ def main():
             email_template_params,
             email_template,
             recipient,
+            billing_timespan=time_str,
             cc_users=cc_users,
             cc_emails=USAGE_REPORT_CC_EMAILS,
         )
