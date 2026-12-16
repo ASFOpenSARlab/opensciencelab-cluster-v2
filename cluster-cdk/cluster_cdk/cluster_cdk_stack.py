@@ -1,6 +1,7 @@
 import os
 import tomllib  # type: ignore
 import pathlib
+import secrets
 from string import Template
 import json
 import re
@@ -50,6 +51,9 @@ class ClusterCdkStack(Stack):
         #    Setup Environment
         #
         #####################################################################
+
+        # Generates a fresh 256-bit token every time `cdk deploy` runs
+        self.prometheus_scraper_token = secrets.token_hex(32)
 
         self.LAB_SHORT_NAME = os.environ["LAB_SHORT_NAME"]
         cluster_name = os.environ["LAB_SHORT_NAME"]
@@ -297,8 +301,8 @@ class ClusterCdkStack(Stack):
                 # Scrapes PodMonitor/ServiceMonitor targets labeled cloudwatch=true
                 "otelPrometheusMonitor": {
                     "enabled": True,
-                    # Prevents the target allocator and agent from reading Kubernetes Secret objects across the cluster.
-                    "readSecrets": False,
+                    # So the OpenTelemetry Target Allocator can read the bearer token secret
+                    "readSecrets": True,
                     # Default prometheus scrape interval
                     "scrapeInterval": "60s",
                     # Tells the target allocator to only discover and scrape PodMonitor resources that carry the label
@@ -456,6 +460,21 @@ class ClusterCdkStack(Stack):
 
         self.cw_observe_addon.node.add_dependency(self.jupyter_pods_log_group)
 
+        # Create a k8s secret to hold the metrics scraper token so that the OpenTelemetry Target Allocator can read it and use it to scrape the hub pod metrics endpoint.
+        self.metrics_secret = self.cluster.add_manifest(
+            "MetricsScraperSecret",
+            {
+                "apiVersion": "v1",
+                "kind": "Secret",
+                "metadata": {
+                    "name": "prometheus-scraper-token",
+                    "namespace": "amazon-cloudwatch",
+                },
+                "type": "Opaque",
+                "stringData": {"token": self.prometheus_scraper_token},
+            },
+        )
+
         """
         Add a manifest to scrape the hub pod metric endpoint.
 
@@ -484,6 +503,13 @@ class ClusterCdkStack(Stack):
                             "path": f"/lab/{self.LAB_SHORT_NAME}/hub/metrics",
                             "interval": "60s",
                             "scrapeTimeout": "10s",
+                            "authorization": {
+                                "type": "Bearer",
+                                "credentials": {
+                                    "name": "prometheus-scraper-token",
+                                    "key": "token",
+                                },
+                            },
                             # Prometheus summary metrics (such as python_gc_duration_seconds or request_duration_seconds quantiles exposed by JupyterHub) produce quantile labels (quantile="0.5", quantile="0.9", etc.) that CloudWatch's OTLP endpoint rejects.
                             # Drop "quantile" metrics so they don't flood CloudWatch with errors like "Summary datapoints are not supported"
                             "metricRelabelings": [
@@ -500,6 +526,7 @@ class ClusterCdkStack(Stack):
         )
 
         jupyterhub_monitor.node.add_dependency(self.cw_observe_addon)
+        jupyterhub_monitor.node.add_dependency(self.metrics_secret)
 
         #####################################################################
         #
@@ -1130,7 +1157,7 @@ class ClusterCdkStack(Stack):
                 ),
             },
             "hub": {
-                "authenticatePrometheus": False,
+                "authenticatePrometheus": True,
                 "image": {
                     "name": self.JUPYTER_HUB_IMAGE_PATH,
                     "tag": self.JUPYTER_HUB_IMAGE_TAG,
@@ -1184,6 +1211,7 @@ class ClusterCdkStack(Stack):
                     "CLUSTER_NAME": cluster_name,
                     "AZ_NAME": f"{self.region}{self.AZ_LETTER}",
                     "K8s_NAMESPACE": self.K8s_NAMESPACE,
+                    "PROMETHEUS_SCRAPER_TOKEN": self.prometheus_scraper_token,
                 },
                 "extraFiles": (
                     {}
