@@ -269,13 +269,13 @@ def main():
 
     email_template = JINJA_LOADER.get_template("usage_report_email.j2")
 
+    num_billing_entities = len(USER_MAPPING.keys())
+    if "admin" in USER_MAPPING.keys() and len(USER_MAPPING.keys()) > 1:
+        num_billing_entities = num_billing_entities - 1
+
     infra_cost = {
         "cost": float(cluster_cost_data[CLUSTER_NAME]["Cluster Total"]["cost"])
-        / (
-            len(USER_MAPPING.keys()) - 1
-            if "admin" in USER_MAPPING.keys()
-            else len(USER_MAPPING.keys())
-        ),
+        / num_billing_entities,
         "unit": cluster_cost_data[CLUSTER_NAME]["Cluster Total"]["unit"],
     }
 
