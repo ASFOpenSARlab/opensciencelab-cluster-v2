@@ -223,42 +223,46 @@ class ClusterCdkStack(Stack):
             cluster=self.cluster,
             # The configuration_values section overrides all default values for the add-on.
             configuration_values={
+                # Classic metrics are no longer being used.
                 "containerInsights": {"enabled": False},
-                # Collects node, pod, and PVC volume metrics natively via OTLP without extra RBAC
-                "otelContainerInsights": {"enabled": True},
+                # Collects node and pod metrics natively via OTLP without extra RBAC. Also sends application logs.
+                "otelContainerInsights": {"enabled": True, "logs": {"enabled": True}},
                 # Scrapes PodMonitor/ServiceMonitor targets labeled cloudwatch=true
                 "otelPrometheusMonitor": {
                     "enabled": True,
+                    # Prevents the target allocator and agent from reading Kubernetes Secret objects across the cluster.
                     "readSecrets": False,
+                    # Default prometheus scrape interval
                     "scrapeInterval": "60s",
-                    "podMonitorSelector": {"matchLabels": {"cloudwatch": "true"}},
-                    # Keeping "serviceMonitorSelector": {"matchLabels": {"thisshouldnotbefoundqwqwqwq": "true"}} ensures that zero ServiceMonitor targets are scraped.
+                    # Tells the target allocator to only discover and scrape PodMonitor resources that carry the label
+                    "podMonitorSelector": {
+                        "matchLabels": {
+                            "cloudwatch": "true",
+                            "osl.asf/lab-short-name": self.LAB_SHORT_NAME,
+                        }
+                    },
+                    # Acts as an intentional "match nothing" filter for ServiceMonitor resources.
+                    # In Prometheus Operator / target allocator schemas, leaving a selector empty ({}) or omitting it can cause the scraper to match every ServiceMonitor in the cluster by default; using a dummy non-existent label guarantees zero ServiceMonitor targets are scraped.
                     "serviceMonitorSelector": {
                         "matchLabels": {"thisshouldnotbefoundqwqwqwq": "true"}
                     },
                 },
                 "otelFilters": {
+                    # Drops all pod and container metrics and logs coming from the namespaces.
                     "namespaces": {
-                        "exclude": [
-                            "autoscaler",
-                        ]
+                        "exclude": ["autoscaler", "amazon-cloudwatch", "kube-system"]
                     },
-                    # "metricNames": {
-                    #     "exclude": [
-                    #         "kube_validatingadmissionpolicy_*",
-                    #     ]
-                    # },
+                    # "metrics": {"exclude": [{"k8s.container.name": "kube-scheduler"}]},
                 },
+                # Prevent the amazon-cloudwatch-observability add-on from deploying Fluent Bit to collect and ship pod/container stdout and stderr logs to CloudWatch Logs.
+                # Since otelContainerInsights.enabled is True, the CloudWatch Agent DaemonSet itself mounts /var/log/containers/ and ships application and host logs to /aws/otel/containerinsights/<cluster-name>/application and /host
                 "containerLogs": {"enabled": False},
+                # In the amazon-cloudwatch-observability add-on's default configuration, the agents array actually defines two agents out of the box — "cloudwatch-agent" and "cloudwatch-agent-cluster-scraper" — so explicitly specifying "agents": [{"name": "cloudwatch-agent"}] overrides that default list down to a single agent.
+                # This also allows the custom scraper to not have any port conflicts.
                 "agents": [{"name": "cloudwatch-agent"}],
                 "agent": {
                     "otelConfig": {
-                        "extensions": {
-                            "sigv4auth": {
-                                "region": self.region,
-                                "service": "monitoring",
-                            }
-                        },
+                        # Scrapes the node's kubelet /stats/summary endpoint (port 10250) specifically for "metric_groups": ["volume"] to pull per-PVC disk usage and capacity.
                         "receivers": {
                             "kubeletstats": {
                                 "collection_interval": "60s",
@@ -268,6 +272,15 @@ class ClusterCdkStack(Stack):
                                 "metric_groups": ["volume"],
                             }
                         },
+                        # sigv4auth is an OpenTelemetry Collector authentication extension that automatically signs outgoing HTTP requests with AWS Signature Version 4 (SigV4) credentials.
+                        # It acts as the security bridge between the EKS node's IAM role and the Amazon CloudWatch OTLP endpoint (https://monitoring.<region>.amazonaws.com).
+                        "extensions": {
+                            "sigv4auth": {
+                                "region": self.region,
+                                "service": "monitoring",
+                            }
+                        },
+                        # Pushes those custom OTel volume metrics directly to the CloudWatch OTLP endpoint (monitoring.<region>.amazonaws.com), because the add-on doesn't automatically wire up a custom kubeletstats receiver to its internal exporter.
                         "exporters": {
                             "otlphttp/volumes": {
                                 "endpoint": f"https://monitoring.{self.region}.amazonaws.com",
@@ -276,6 +289,7 @@ class ClusterCdkStack(Stack):
                                 },
                             }
                         },
+                        # Connect the receivers to the exporters, including authentication
                         "service": {
                             "extensions": ["sigv4auth"],
                             "pipelines": {
@@ -291,9 +305,7 @@ class ClusterCdkStack(Stack):
         )
 
         """
-        Add a manifest to scrape the hub pod on port 8081.
-        Adding the "cloudwatch.aws.amazon.com/scraper: cluster-scraper" annotation ensures only the central cluster agent scrapes the hub rather than every node agent.
-
+        Add a manifest to scrape the hub pod.
         https://prometheus-operator.dev/docs/api-reference/api/#monitoring.coreos.com/v1.PodMonitor
         """
         jupyterhub_monitor = self.cluster.add_manifest(
@@ -304,9 +316,13 @@ class ClusterCdkStack(Stack):
                 "metadata": {
                     "name": "jupyterhub-metrics",
                     "namespace": "amazon-cloudwatch",
-                    "labels": {"cloudwatch": "true"},
+                    "labels": {
+                        "cloudwatch": "true",
+                        "osl.asf/lab-short-name": self.LAB_SHORT_NAME,
+                    },
                 },
                 "spec": {
+                    # Only scrape pods in the 'jupyter' namespace that have the label 'component=hub' (ie, the core JupyterHub pod)
                     "namespaceSelector": {"matchNames": [self.K8s_NAMESPACE]},
                     "selector": {"matchLabels": {"component": "hub"}},
                     "podMetricsEndpoints": [
