@@ -358,7 +358,7 @@ class ClusterCdkStack(Stack):
                                 "error_mode": "ignore",
                                 "metrics": {
                                     "datapoint": [
-                                        'attributes["k8s.volume.type"] != "persistentVolumeClaim"'
+                                        'resource.attributes["k8s.volume.type"] != "persistentVolumeClaim"'
                                     ],
                                 },
                             },
