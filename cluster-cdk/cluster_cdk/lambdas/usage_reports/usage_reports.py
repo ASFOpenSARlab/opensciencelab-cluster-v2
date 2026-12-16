@@ -41,6 +41,13 @@ CADENCE = os.getenv("CADENCE")
 
 TIME_FORMAT = "%Y-%m-%d"
 
+"""
+USER_MAPPING is a { str: list[str] } dictionary that associates users with
+"billing entities", like: { ENTITY: USERS }
+
+Ex.:
+    { "admin": ["admin1", "admin2"], "billing_group_1": ["billing_user_1"] }
+"""
 USER_MAPPING = json.loads(str(os.getenv("USER_MAPPING", {})))
 USAGE_REPORT_CC_EMAILS = (os.getenv("USAGE_REPORT_CC_EMAILS", "")).split(",")
 
