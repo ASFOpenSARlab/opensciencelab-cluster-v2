@@ -18,11 +18,12 @@ CLUSTER_NAME = os.getenv("CLUSTER_NAME", LAB_SHORT_NAME)
 PORTAL_DOMAIN = os.getenv("PORTAL_DOMAINS", "").split(",")[0].strip()
 SNS_ALERT_TOPIC_ARN = os.getenv("ALERT_SNS_TOPIC_ARN")
 
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 logging.basicConfig(
     stream=sys.stdout,
 )
 logger = logging.getLogger()
-logger.setLevel(logging.INFO)
+logger.setLevel(logging.DEBUG if LOG_LEVEL.lower() == "debug" else logging.INFO)
 
 file_directory = pathlib.Path(__file__).parent
 JINJA_LOADER = jinja2.Environment(
