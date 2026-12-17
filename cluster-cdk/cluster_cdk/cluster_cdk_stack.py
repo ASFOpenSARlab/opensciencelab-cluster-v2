@@ -530,6 +530,191 @@ class ClusterCdkStack(Stack):
 
         #####################################################################
         #
+        #    Setup Metrics Queries and Dashboards
+        #
+        #####################################################################
+
+        summary_dashboard_body = {
+            "widgets": [
+                {
+                    "type": "chart",
+                    "x": 0,
+                    "y": 0,
+                    "width": 8,
+                    "height": 6,
+                    "properties": {
+                        "title": "Monthly Users Who Authenticated With JupyterHub (Rolling 30d)",
+                        "region": self.region,
+                        "view": "number",
+                        "data": {
+                            "queries": [
+                                {
+                                    "id": "q1",
+                                    "type": "cloudwatch-metrics",
+                                    "language": "PromQL",
+                                    "query": f'max(jupyterhub_active_users{{"@resource.k8s.cluster.name"="{cluster_name}", period="30d"}})',
+                                }
+                            ]
+                        },
+                    },
+                },
+                {
+                    "type": "chart",
+                    "x": 8,
+                    "y": 0,
+                    "width": 8,
+                    "height": 6,
+                    "properties": {
+                        "title": "Weekly Users Who Authenticated With JupyterHub (Rolling 7d)",
+                        "region": self.region,
+                        "view": "number",
+                        "data": {
+                            "queries": [
+                                {
+                                    "id": "q2",
+                                    "type": "cloudwatch-metrics",
+                                    "language": "PromQL",
+                                    "query": f'max(jupyterhub_active_users{{"@resource.k8s.cluster.name"="{cluster_name}", period="7d"}})',
+                                }
+                            ]
+                        },
+                    },
+                },
+                {
+                    "type": "chart",
+                    "x": 16,
+                    "y": 0,
+                    "width": 8,
+                    "height": 6,
+                    "properties": {
+                        "title": "Daily Users Who Authenticated With JupyterHub (Rolling 24h)",
+                        "region": self.region,
+                        "view": "number",
+                        "data": {
+                            "queries": [
+                                {
+                                    "id": "q3",
+                                    "type": "cloudwatch-metrics",
+                                    "language": "PromQL",
+                                    "query": f'max(jupyterhub_active_users{{"@resource.k8s.cluster.name"="{cluster_name}", period="24h"}})',
+                                }
+                            ]
+                        },
+                    },
+                },
+                {
+                    "type": "chart",
+                    "x": 0,
+                    "y": 8,
+                    "width": 8,
+                    "height": 6,
+                    "properties": {
+                        "title": "Current Total Nunber of Users in JupyterHub DB",
+                        "region": self.region,
+                        "view": "number",
+                        "data": {
+                            "queries": [
+                                {
+                                    "id": "q4",
+                                    "type": "cloudwatch-metrics",
+                                    "language": "PromQL",
+                                    "query": "jupyterhub_total_users",
+                                }
+                            ]
+                        },
+                    },
+                },
+            ],
+        }
+
+        cloudwatch.CfnDashboard(
+            self,
+            "SummaryUsageDashboard",
+            dashboard_name=f"SummaryUsageMetrics-{cluster_name}",
+            dashboard_body=json.dumps(summary_dashboard_body),
+        )
+
+        user_dashboard_body = {
+            "variables": [
+                {
+                    "type": "pattern",
+                    "pattern": "PVC_FILTER",
+                    "inputType": "input",
+                    "id": "pvc_selector",
+                    "label": "Filter User / PVC (Regex)",
+                    "defaultValue": ".+",
+                    "visible": True,
+                }
+            ],
+            "widgets": [
+                {
+                    "type": "chart",
+                    "x": 0,
+                    "y": 6,
+                    "width": 24,
+                    "height": 6,
+                    "properties": {
+                        "title": "User PVC Storage Used (Bytes)",
+                        "region": self.region,
+                        "view": "line",
+                        "data": {
+                            "queries": [
+                                {
+                                    "id": "q1",
+                                    "type": "cloudwatch-metrics",
+                                    "language": "PromQL",
+                                    "query": 'sum by("@resource.k8s.persistentvolumeclaim.name") ({"k8s.volume.capacity","@resource.k8s.volume.type"="persistentVolumeClaim","@resource.k8s.persistentvolumeclaim.name"=~".*PVC_FILTER.*"}) - sum by("@resource.k8s.persistentvolumeclaim.name") ({"k8s.volume.available","@resource.k8s.volume.type"="persistentVolumeClaim","@resource.k8s.persistentvolumeclaim.name"=~".*PVC_FILTER.*"})',
+                                }
+                            ]
+                        },
+                    },
+                },
+                {
+                    "type": "chart",
+                    "x": 0,
+                    "y": 12,
+                    "width": 24,
+                    "height": 6,
+                    "properties": {
+                        "title": "User PVC Storage Utilization (%)",
+                        "region": self.region,
+                        "view": "line",
+                        "plotOptions": {
+                            "legend": {"position": "bottom", "show": True},
+                            "yAxis": [
+                                {
+                                    "position": "left",
+                                    "min": 0,
+                                    "max": 100,
+                                    "label": "Percent (%)",
+                                    "showUnits": False,
+                                }
+                            ],
+                        },
+                        "data": {
+                            "queries": [
+                                {
+                                    "id": "q2",
+                                    "type": "cloudwatch-metrics",
+                                    "language": "PromQL",
+                                    "query": '(1 - (sum by("@resource.k8s.persistentvolumeclaim.name") ({"k8s.volume.available","@resource.k8s.volume.type"="persistentVolumeClaim","@resource.k8s.persistentvolumeclaim.name"=~".*PVC_FILTER.*"}) / sum by("@resource.k8s.persistentvolumeclaim.name") ({"k8s.volume.capacity","@resource.k8s.volume.type"="persistentVolumeClaim","@resource.k8s.persistentvolumeclaim.name"=~".*PVC_FILTER.*"}))) * 100',
+                                }
+                            ]
+                        },
+                    },
+                },
+            ],
+        }
+
+        cloudwatch.CfnDashboard(
+            self,
+            "UserUsageDashboard",
+            dashboard_name=f"UserUsageMetrics-{cluster_name}",
+            dashboard_body=json.dumps(user_dashboard_body),
+        )
+
+        #####################################################################
+        #
         #    Setup Secret Manager values
         #
         #####################################################################
