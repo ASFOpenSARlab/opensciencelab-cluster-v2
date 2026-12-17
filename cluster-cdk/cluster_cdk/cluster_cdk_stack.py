@@ -534,7 +534,7 @@ class ClusterCdkStack(Stack):
         #
         #####################################################################
 
-        dashboard_body = {
+        summary_dashboard_body = {
             "widgets": [
                 {
                     "type": "chart",
@@ -543,7 +543,7 @@ class ClusterCdkStack(Stack):
                     "width": 8,
                     "height": 6,
                     "properties": {
-                        "title": "Monthly Active Users (Rolling 30d)",
+                        "title": "Monthly Users Who Authenticated With JupyterHub (Rolling 30d)",
                         "region": self.region,
                         "view": "number",
                         "data": {
@@ -552,7 +552,6 @@ class ClusterCdkStack(Stack):
                                     "id": "q1",
                                     "type": "cloudwatch-metrics",
                                     "language": "PromQL",
-                                    "label": "Rolling 30-Day Active Users",
                                     "query": f'max(jupyterhub_active_users{{"@resource.k8s.cluster.name"="{cluster_name}", period="30d"}})',
                                 }
                             ]
@@ -566,7 +565,7 @@ class ClusterCdkStack(Stack):
                     "width": 8,
                     "height": 6,
                     "properties": {
-                        "title": "Weekly Active Users (Rolling 7d)",
+                        "title": "Weekly Users Who Authenticated With JupyterHub (Rolling 7d)",
                         "region": self.region,
                         "view": "number",
                         "data": {
@@ -575,7 +574,6 @@ class ClusterCdkStack(Stack):
                                     "id": "q2",
                                     "type": "cloudwatch-metrics",
                                     "language": "PromQL",
-                                    "label": "Rolling 1-Week Active Users",
                                     "query": f'max(jupyterhub_active_users{{"@resource.k8s.cluster.name"="{cluster_name}", period="7d"}})',
                                 }
                             ]
@@ -589,7 +587,7 @@ class ClusterCdkStack(Stack):
                     "width": 8,
                     "height": 6,
                     "properties": {
-                        "title": "Daily Active Users (Rolling 24h)",
+                        "title": "Daily Users Who Authenticated With JupyterHub (Rolling 24h)",
                         "region": self.region,
                         "view": "number",
                         "data": {
@@ -598,13 +596,57 @@ class ClusterCdkStack(Stack):
                                     "id": "q3",
                                     "type": "cloudwatch-metrics",
                                     "language": "PromQL",
-                                    "label": "Rolling Daily Active Users",
                                     "query": f'max(jupyterhub_active_users{{"@resource.k8s.cluster.name"="{cluster_name}", period="24h"}})',
                                 }
                             ]
                         },
                     },
                 },
+                {
+                    "type": "chart",
+                    "x": 0,
+                    "y": 8,
+                    "width": 8,
+                    "height": 6,
+                    "properties": {
+                        "title": "Current Total Nunber of Users in JupyterHub DB",
+                        "region": self.region,
+                        "view": "number",
+                        "data": {
+                            "queries": [
+                                {
+                                    "id": "q4",
+                                    "type": "cloudwatch-metrics",
+                                    "language": "PromQL",
+                                    "query": "jupyterhub_total_users",
+                                }
+                            ]
+                        },
+                    },
+                },
+            ],
+        }
+
+        cloudwatch.CfnDashboard(
+            self,
+            "SummaryUsageDashboard",
+            dashboard_name=f"SummaryUsageMetrics-{cluster_name}",
+            dashboard_body=json.dumps(summary_dashboard_body),
+        )
+
+        user_dashboard_body = {
+            "variables": [
+                {
+                    "type": "pattern",
+                    "pattern": "PVC_FILTER",
+                    "inputType": "input",
+                    "id": "pvc_selector",
+                    "label": "Filter User / PVC (Regex)",
+                    "defaultValue": ".+",
+                    "visible": True,
+                }
+            ],
+            "widgets": [
                 {
                     "type": "chart",
                     "x": 0,
@@ -618,11 +660,10 @@ class ClusterCdkStack(Stack):
                         "data": {
                             "queries": [
                                 {
-                                    "id": "q4",
+                                    "id": "q1",
                                     "type": "cloudwatch-metrics",
                                     "language": "PromQL",
-                                    "label": "${PROP('Dim.@resource.k8s.persistentvolumeclaim.name')}",
-                                    "query": 'sum by("@resource.k8s.persistentvolumeclaim.name") ({"k8s.volume.capacity","@resource.k8s.volume.type"="persistentVolumeClaim"}) - sum by("@resource.k8s.persistentvolumeclaim.name") ({"k8s.volume.available","@resource.k8s.volume.type"="persistentVolumeClaim"})',
+                                    "query": 'sum by("@resource.k8s.persistentvolumeclaim.name") ({"k8s.volume.capacity","@resource.k8s.volume.type"="persistentVolumeClaim","@resource.k8s.persistentvolumeclaim.name"=~".*PVC_FILTER.*"}) - sum by("@resource.k8s.persistentvolumeclaim.name") ({"k8s.volume.available","@resource.k8s.volume.type"="persistentVolumeClaim","@resource.k8s.persistentvolumeclaim.name"=~".*PVC_FILTER.*"})',
                                 }
                             ]
                         },
@@ -653,24 +694,23 @@ class ClusterCdkStack(Stack):
                         "data": {
                             "queries": [
                                 {
-                                    "id": "q5",
+                                    "id": "q2",
                                     "type": "cloudwatch-metrics",
                                     "language": "PromQL",
-                                    "label": "${PROP('Dim.@resource.k8s.persistentvolumeclaim.name')}",
-                                    "query": '(1 - (sum by("@resource.k8s.persistentvolumeclaim.name") ({"k8s.volume.available","@resource.k8s.volume.type"="persistentVolumeClaim"}) / sum by("@resource.k8s.persistentvolumeclaim.name") ({"k8s.volume.capacity","@resource.k8s.volume.type"="persistentVolumeClaim"}))) * 100',
+                                    "query": '(1 - (sum by("@resource.k8s.persistentvolumeclaim.name") ({"k8s.volume.available","@resource.k8s.volume.type"="persistentVolumeClaim","@resource.k8s.persistentvolumeclaim.name"=~".*PVC_FILTER.*"}) / sum by("@resource.k8s.persistentvolumeclaim.name") ({"k8s.volume.capacity","@resource.k8s.volume.type"="persistentVolumeClaim","@resource.k8s.persistentvolumeclaim.name"=~".*PVC_FILTER.*"}))) * 100',
                                 }
                             ]
                         },
                     },
                 },
-            ]
+            ],
         }
 
-        _ = cloudwatch.CfnDashboard(
+        cloudwatch.CfnDashboard(
             self,
-            "LabUsageDashboard",
-            dashboard_name=f"{cluster_name}-UsageMetrics",
-            dashboard_body=json.dumps(dashboard_body),
+            "UserUsageDashboard",
+            dashboard_name=f"UserUsageMetrics-{cluster_name}",
+            dashboard_body=json.dumps(user_dashboard_body),
         )
 
         #####################################################################
