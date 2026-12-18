@@ -195,30 +195,29 @@ class ClusterCdkStack(Stack):
         )
 
         # https://docs.aws.amazon.com/cdk/api/v2/python/aws_cdk.aws_eks/README.html#add-ons
+        # By explicitly declaring these add-ons, they are no longer self-managed by CDK.
+        # Self-managed add-ons do not automatically upgrade when you bump your EKS Kubernetes version.
         eks.Addon(
             self,
             "CniAddon",
             addon_name="vpc-cni",
             addon_version="v1.23.2-eksbuild.12",
             cluster=self.cluster,
-            # configuration_values={},
         )
-        eks.Addon(  # Check if needed
+        eks.Addon(
             self,
             "CoreDnsAddon",
             addon_name="coredns",
             addon_version="v1.14.7-eksbuild.35",
             cluster=self.cluster,
-            # configuration_values={},
         )
 
-        eks.Addon(  # Check if needed
+        eks.Addon(
             self,
             "KubeProxyAddon",
             addon_name="kube-proxy",
             addon_version="v1.37.0-eksbuild.39",
             cluster=self.cluster,
-            # configuration_values={},
         )
 
         #####################################################################
@@ -256,10 +255,12 @@ class ClusterCdkStack(Stack):
             resources=[self.jupyter_pods_log_group.log_group_arn]
         )
 
+        # Ensure log streams exist
+        # If log stream already exists, no error will be thrown
         for stream_name in stream_names:
             cr.AwsCustomResource(
                 self,
-                f"EnsureLogStream-{stream_name}",  # Must be unique per construct
+                f"EnsureLogStreamExists-{stream_name}",  # Must be unique per construct
                 on_create=cr.AwsSdkCall(
                     service="CloudWatchLogs",
                     action="createLogStream",
@@ -578,7 +579,9 @@ class ClusterCdkStack(Stack):
             secret_string_value=SecretValue.unsafe_plain_text(
                 "ReplaceMeOrYouWillAlwaysFail"
             ),
-            # removal_policy=None  # Don't set removal policy so that the following custom resource can delete the secret
+            # Don't set removal policy so that the following custom resource can delete the secret
+            # If removal_policy was set to RemovalPolicy.DESTROY, it would still have to wait the 7-30 days to be deleted
+            # removal_policy=None
         )
 
         ####
