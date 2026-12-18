@@ -368,13 +368,13 @@ def main():
         if start_date.strftime("%Y") == end_date.strftime("%Y"):
             if start_date.strftime("%b") == end_date.strftime("%b"):
                 # Same month timespan
-                time_str = f"{start_date.strftime("%b %-d")}-{(end_date - timedelta(days=1)).strftime("%-d, %Y")}"
+                time_str = f"{start_date.strftime('%b %-d')}-{(end_date - timedelta(days=1)).strftime('%-d, %Y')}"
             else:
                 # Same year timespan
-                time_str = f"{start_date.strftime("%b %-d")}-{(end_date - timedelta(days=1)).strftime("%b %-d")}, {start_date.strftime("%Y")}"
+                time_str = f"{start_date.strftime('%b %-d')}-{(end_date - timedelta(days=1)).strftime('%b %-d')}, {start_date.strftime('%Y')}"
         else:
             # Absolute timespan
-            time_str = f"{start_date.strftime("%b %-d, %Y")}-{(end_date - timedelta(days=1)).strftime("%b %-d, %Y")}"
+            time_str = f"{start_date.strftime('%b %-d, %Y')}-{(end_date - timedelta(days=1)).strftime('%b %-d, %Y')}"
     elif CADENCE.strip() == "MONTHLY":
         # Run this sometime after the first day of the month to include the last day of last month
         start_date = current_date.replace(month=current_date.month - 1, day=1)
@@ -437,11 +437,10 @@ def main():
 
         cc_users = ["osl-admin"]
         recipient = "osl-admin"
-        if len(USER_MAPPING[billing_entity]) == 1:
+        if len(USER_MAPPING[billing_entity]) >= 1:
+            # The first person in USER_MAPPING for a given entity
+            # should be the "Project Owner"
             recipient = USER_MAPPING[billing_entity][0]
-        if len(USER_MAPPING[billing_entity]) > 1:
-            recipient = USER_MAPPING[billing_entity][0]
-            cc_users = cc_users + USER_MAPPING[billing_entity][1:]
 
         send_email(
             email_template_params,
@@ -456,7 +455,7 @@ def main():
 def lambda_handler(event, _context):
     try:
         if event.get("cadence"):
-            global CADENCE 
+            global CADENCE
             CADENCE = event.get("cadence")
         main()
     except Exception:
