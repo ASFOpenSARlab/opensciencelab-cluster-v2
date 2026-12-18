@@ -6,12 +6,15 @@
 # example tests. To run these tests, uncomment this file along with the example
 # resource in cluster_cdk/cluster_cdk_stack.py
 
+
 class TestClusterCDK:
     def test_existence(self, monkeypatch):
         monkeypatch.setenv("LAB_SHORT_NAME", "MOCKLAB")
         monkeypatch.setenv("JUPYTER_HUB_IMAGE_PATH", "v1.0.0")
         monkeypatch.setenv("JUPYTER_HUB_IMAGE_TAG", "myimage.thing/my-jupyterhub")
-        monkeypatch.setenv("UI_IAM_ROLE", "aws-reserved/sso.amazonaws.com/PrivilagedRole")
+        monkeypatch.setenv(
+            "UI_IAM_ROLE", "aws-reserved/sso.amazonaws.com/PrivilagedRole"
+        )
         monkeypatch.setenv("VOLUME_CRON_SCHEDULE", "0 * * * ? *")
         monkeypatch.setenv("SNAPSHOT_WARNING_DAYS", "2,1")
         monkeypatch.setenv("SNAPSHOT_GRACEPERIOD_DAYS", "1")
@@ -35,7 +38,7 @@ class TestClusterCDK:
             group_min_size = 0
             group_max_size = 5
             root_volume_size=21
-            """
+            """,
         )
         monkeypatch.setenv(
             "PROFILE_DEFINITIONS",
@@ -46,7 +49,7 @@ class TestClusterCDK:
             node = "m6a-large"
             hook_script = "default.sh"
             storage_capacity = "15Gi"
-            """
+            """,
         )
         assert True
 
