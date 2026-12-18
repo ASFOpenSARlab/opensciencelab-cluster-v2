@@ -237,9 +237,6 @@ lambda-test: bundle-lambda-deps bundle-test-lambda-deps bundle-dev-lambda-deps
 		./cluster-cdk/cluster_cdk/lambdas/volume_management/ \
 		./cluster-cdk/cluster_cdk/lambdas/usage_reports/
 
-# 	pytest --log-cli-level=INFO -s -v ./cluster-cdk/cluster_cdk/lambdas/volume_management/ --cov-report xml:/tmp/coverage_volume_management.xml && \
-# 	pytest --log-cli-level=INFO -s -v ./cluster-cdk/cluster_cdk/lambdas/usage_reports/ --cov-report xml:/tmp/coverage_usage_reports.xml
-
 .PHONY := validate-env
 validate-env:
 	@echo "Validating environment variables"
