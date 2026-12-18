@@ -108,13 +108,16 @@ class ClusterCdkStack(Stack):
         self.kubectl_layer = lambda_layer_kubectl_v36.KubectlV36Layer(self, "kubectl")
 
         # Parameters related to usage reports
-        self.USAGE_REPORTS_CRON_SCHEDULE = os.getenv(
-            "USAGE_REPORTS_CRON_SCHEDULE", None
+        # Monthly is required if usage reports are enabled, weekly is an optional addon
+        self.USAGE_REPORTS_MONTHLY_CRON_SCHEDULE = os.getenv(
+            "USAGE_REPORTS_MONTHLY_CRON_SCHEDULE", None
+        )
+        self.USAGE_REPORTS_WEEKLY_CRON_SCHEDULE = os.getenv(
+            "USAGE_REPORTS_WEEKLY_CRON_SCHEDULE", None
         )
         self.IS_USAGE_REPORTS_ENABLED = (
             os.getenv("IS_USAGE_REPORTS_ENABLED", "false").strip().lower() == "true"
-            and self.USAGE_REPORTS_CRON_SCHEDULE
-            and True
+            and self.USAGE_REPORTS_MONTHLY_CRON_SCHEDULE
         )
 
         ########
@@ -1227,10 +1230,10 @@ class ClusterCdkStack(Stack):
         #####################################################################
 
         if self.IS_USAGE_REPORTS_ENABLED:
-            self.usage_reports_lambda = lambda_.Function(
+            usage_reports_lambda = lambda_.Function(
                 self,
-                description=f"{self.LAB_SHORT_NAME} Usage Reports Lambda",
                 id=f"{self.LAB_SHORT_NAME}_usage_reports",
+                description=f"{self.LAB_SHORT_NAME} Usage Reports Lambda",
                 runtime=lambda_.Runtime.PYTHON_3_13,
                 memory_size=1769,
                 timeout=Duration.minutes(15),
@@ -1246,12 +1249,11 @@ class ClusterCdkStack(Stack):
                     "ALERT_SNS_TOPIC_ARN": self.alert_sns_topic.topic_arn,
                 },
             )
-
             # Add the requirements lambda layer
-            self.usage_reports_lambda.add_layers(self.requirements_layer)
+            usage_reports_lambda.add_layers(self.requirements_layer)
 
             # Grant lambda the access it needs to read from Cost Explorer
-            self.usage_reports_lambda.add_to_role_policy(
+            usage_reports_lambda.add_to_role_policy(
                 iam.PolicyStatement(
                     effect=iam.Effect.ALLOW,
                     actions=["ce:GetCostAndUsage"],
@@ -1260,18 +1262,41 @@ class ClusterCdkStack(Stack):
             )
 
             # Create a CloudWatch Event Rule to trigger the usage reports lambda on a schedule
-            self.usage_reports_cron_schedule_rule = events.Rule(
+            _ = events.Rule(
                 self,
-                id=f"{self.LAB_SHORT_NAME}_usage_reports_rule",
+                id=f"{self.LAB_SHORT_NAME}_usage_reports_rule_weekly",
+                description="Triggers Weekly Usage Reports Lambda",
                 schedule=events.Schedule.expression(
-                    f"cron({self.USAGE_REPORTS_CRON_SCHEDULE})"
+                    f"cron({self.USAGE_REPORTS_WEEKLY_CRON_SCHEDULE})"
                 ),
-                description="Triggers Usage Reports Lambda",
+                targets=[
+                    targets.LambdaFunction(
+                        usage_reports_lambda,
+                        event=events.RuleTargetInput.from_object(
+                            {
+                                "cadence": "WEEKLY",
+                            }
+                        ),
+                    )
+                ],
             )
-
-            # Add the usage reports lambda as a target for the CloudWatch Event Rule
-            self.usage_reports_cron_schedule_rule.add_target(
-                targets.LambdaFunction(self.usage_reports_lambda)
+            _ = events.Rule(
+                self,
+                id=f"{self.LAB_SHORT_NAME}_usage_reports_rule_monthly",
+                description="Triggers Monthly Usage Reports Lambda",
+                schedule=events.Schedule.expression(
+                    f"cron({self.USAGE_REPORTS_MONTHLY_CRON_SCHEDULE})"
+                ),
+                targets=[
+                    targets.LambdaFunction(
+                        usage_reports_lambda,
+                        event=events.RuleTargetInput.from_object(
+                            {
+                                "cadence": "MONTHLY",
+                            }
+                        ),
+                    )
+                ],
             )
 
         #####################################################################

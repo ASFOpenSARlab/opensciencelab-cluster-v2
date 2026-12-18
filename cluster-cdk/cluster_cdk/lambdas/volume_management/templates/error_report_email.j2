@@ -8,15 +8,9 @@
     </tr>
     {% for issue in issues %}
         <tr>
-            <td>
-                {% if "user" in issue %}{{ issue["user"] }}{% endif %}
-            </td>
-            <td>
-                {% if "volume" in issue %}{{ issue["volume"] }}{% endif %}
-            </td>
-            <td>
-                {% if "snapshot" in issue %}{{ issue["snapshot"] }}{% endif %}
-            </td>
+            <td>{% if "user" in issue %}{{ issue["user"] }}{% endif %}</td>
+            <td>{% if "volume" in issue %}{{ issue["volume"] }}{% endif %}</td>
+            <td>{% if "snapshot" in issue %}{{ issue["snapshot"] }}{% endif %}</td>
             <td>
                 <pre>
                     {% if "message" in issue %}{{ issue["message"] }}{% endif %}

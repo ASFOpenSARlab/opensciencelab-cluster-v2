@@ -110,7 +110,8 @@ cdk-shell:
 		-e EXECWHACKER_CRON_IMAGE_PATH \
 		-e EXECWHACKER_CRON_IMAGE_TAG \
 		-e IS_USAGE_REPORTS_ENABLED \
-		-e USAGE_REPORTS_CRON_SCHEDULE \
+		-e USAGE_REPORTS_MONTHLY_CRON_SCHEDULE \
+		-e USAGE_REPORTS_WEEKLY_CRON_SCHEDULE \
 		-e IS_CRYPTNONO_ENABLED \
 		-e UI_IAM_ROLE \
 		-e ADMIN_USERS \
@@ -222,15 +223,19 @@ run-usage-lambda: bundle-lambda-deps bundle-dev-lambda-deps
 test: cluster-test lambda-test
 
 .PHONY := cluster-test
-cluster-test: remove-cdk-out validate-env install-reqs
+cluster-test: remove-cdk-out install-reqs
 	@echo "NOT IMPLEMENTED. Running tests for Cluster (${LAB_SHORT_NAME})"
 
 .PHONY := lambda-test
 lambda-test: bundle-lambda-deps bundle-test-lambda-deps bundle-dev-lambda-deps
 	@echo "Running lambda tests for Cluster (${LAB_SHORT_NAME})"
 	export PYTHONPATH="${BUILD_DEV_LAMBDA_DEPS}:${BUILD_TEST_LAMBDA_DEPS}:${BUILD_LAMBDA_DEPS}:$${PYTHONPATH}" && \
-	pytest --log-cli-level=INFO -s -v ./cluster-cdk/cluster_cdk/lambdas/volume_management/ && \
-	pytest --log-cli-level=INFO -s -v ./cluster-cdk/cluster_cdk/lambdas/usage_reports/
+	pytest --log-cli-level=INFO -s -v \
+		--cov=./cluster-cdk/cluster_cdk/lambdas/volume_management/ \
+		--cov=./cluster-cdk/cluster_cdk/lambdas/usage_reports/ \
+		--cov-report xml:/tmp/coverage.xml \
+		./cluster-cdk/cluster_cdk/lambdas/volume_management/ \
+		./cluster-cdk/cluster_cdk/lambdas/usage_reports/
 
 .PHONY := validate-env
 validate-env:

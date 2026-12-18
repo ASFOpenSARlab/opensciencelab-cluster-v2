@@ -1,0 +1,66 @@
+<p>This is a notice of costs incurred by '{{ billing_group_name }}' for lab '{{ cluster_name }}' for the {{ timespan }} of {{ time_str }}.</p>
+<p>This notification is not an invoice or request for payment. Please look out for a separate invoice at the beginning of the month.</p>
+<p>If you have any questions about your costs or resources used, please reach out and we will help you understand your resource usage.</p>
+
+<p>In the table below:
+    <ul>
+        <li> Red corrosponds to data storage (volumes and snapshots)</li>
+        <li> Yellow corrosponds to compute costs (which instance types are running)</li>
+        <li> Green is other costs (usually networking)</li>
+        <li> Infrastructure costs are constant while the cluster is running -- if you don't access the cluster during a month, you will still incur an Infrastructure fee</li>
+    </ul>
+</p>
+<table>
+    <tr>
+        <th>User</th>
+        <th>Metric</th>
+        <th>Cost</th>
+    </tr>
+    {% for user in user_mapping[billing_group_name] %}
+        <tr>
+            <td>
+                <b>{{ user }}</b>
+            </td>
+            <td></td>
+            <td></td>
+        </tr>
+        {% for metric_name in costs[user] %}
+            {% if "BoxUsage" in metric_name %}
+                {% set row_color = "EEDC9B" %}
+            {% elif "EBS" in metric_name %}
+                {% set row_color = "EEB39B" %}
+            {% elif "Total" in metric_name %}
+                {% set row_color = "9BADEE" %}
+            {% else %}
+                {% set row_color = "D6EE9B" %}
+            {% endif %}
+            <tr>
+                <td></td>
+                <td style="background-color:#{{ row_color }}">{{ metric_name }}</td>
+                <td style="background-color:#{{ row_color }}">
+                    {{ costs[user][metric_name]["cost"] }} {{ costs[user][metric_name]["unit"] }}
+                </td>
+            </tr>
+        {% endfor %}
+    {% endfor %}
+    {% if billing_group_name != "admin" %}
+        <tr>
+            <td>
+                <b>Total Infrastructure Costs Incurred</b>
+            </td>
+            <td></td>
+            <td>
+                <b>{{ costs["infra_cost"]["cost"] }} {{ costs["infra_cost"]["unit"] }}</b>
+            </td>
+        </tr>
+    {% endif %}
+    <tr>
+        <td>
+            <b>Total Cost Incurred</b>
+        </td>
+        <td></td>
+        <td>
+            <b>{{ costs["total"]["cost"] }} {{ costs["total"]["unit"] }}</b>
+        </td>
+    </tr>
+</table>
