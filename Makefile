@@ -233,7 +233,7 @@ lambda-test: bundle-lambda-deps bundle-test-lambda-deps bundle-dev-lambda-deps
 	pytest --log-cli-level=INFO -s -v \
 		--cov=./cluster-cdk/cluster_cdk/lambdas/volume_management/ \
 		--cov=./cluster-cdk/cluster_cdk/lambdas/usage_reports/ \
-		--cov-report xml:/tmp/coverage.xml && \
+		--cov-report xml:/tmp/coverage.xml \
 		./cluster-cdk/cluster_cdk/lambdas/volume_management/ \
 		./cluster-cdk/cluster_cdk/lambdas/usage_reports/
 
