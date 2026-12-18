@@ -37,7 +37,7 @@ JINJA_LOADER = jinja2.Environment(
 
 billing_client = boto3.client("ce")
 
-CADENCE = os.getenv("CADENCE")
+CADENCE = os.getenv("CADENCE", "").upper()
 
 TIME_FORMAT = "%Y-%m-%d"
 
@@ -203,7 +203,7 @@ def send_email(
     email_template_params,
     email_template,
     recipient_username: str,
-    billing_timespan: str,
+    timespan: str,
     cc_users: list[str] = [],
     cc_emails: list[str] = [],
 ) -> bool | None:
@@ -213,7 +213,7 @@ def send_email(
         "cc": {
             "username": cc_users,
         },
-        "subject": f"OpenScienceLab Costs and Usage Report {billing_timespan}",
+        "subject": f"OpenScienceLab Costs and Usage Report {timespan}",
         "html_body": email_template.render(email_template_params),
     }
 
@@ -248,10 +248,22 @@ def main():
         raise ValueError("CADENCE is not set")
     elif CADENCE.strip() == "WEEKLY":
         # Check the previous week offset by one day since logs take a day to be available
+        # Searches from start_date (inclusive) till end_date (exclusive)
         start_date = current_date - timedelta(days=8)
         end_date = current_date - timedelta(days=1)
         timespan = "week"
-        time_str = start_date.strftime("%b %-d, %Y")
+        # Make a string matching Dec 1-7, 2026 | Mar 29-Apr 4, 2026 | Dec 28, 2026-Jan 3, 2027
+        # Turn exlusive end_date to appear inclusive on the emails
+        if start_date.strftime("%Y") == end_date.strftime("%Y"):
+            if start_date.strftime("%b") == end_date.strftime("%b"):
+                # Same month timespan
+                time_str = f"{start_date.strftime("%b %-d")}-{(end_date - timedelta(days=1)).strftime("%-d, %Y")}"
+            else:
+                # Same year timespan
+                time_str = f"{start_date.strftime("%b %-d")}-{(end_date - timedelta(days=1)).strftime("%b %-d")}, {start_date.strftime("%Y")}"
+        else:
+            # Absolute timespan
+            time_str = f"{start_date.strftime("%b %-d, %Y")}-{(end_date - timedelta(days=1)).strftime("%b %-d, %Y")}"
     elif CADENCE.strip() == "MONTHLY":
         # Run this sometime after the first day of the month to include the last day of last month
         start_date = current_date.replace(month=current_date.month - 1, day=1)
@@ -373,7 +385,7 @@ def main():
             email_template_params,
             email_template,
             recipient,
-            billing_timespan=time_str,
+            timespan=time_str,
             cc_users=cc_users,
             cc_emails=USAGE_REPORT_CC_EMAILS,
         )
