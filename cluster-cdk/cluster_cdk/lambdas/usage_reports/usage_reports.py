@@ -263,10 +263,18 @@ def format_cost_data(cost_data) -> dict[str, dict[str, dict[str, str]]]:
 
     # Transform all costs to strings with two decimal places, like J.KK or XX.YY
     for billing_entity_name, user_data in cost_data_dupe.items():
-        if billing_entity_name == "total":
+        if (
+            "total" in billing_entity_name.lower()
+            or billing_entity_name == "infra_cost"
+        ):
             continue
         for _, metric_data in user_data.items():
             metric_data["cost"] = f"{metric_data['cost']:.2f}"
+
+    if "infra_cost" in cost_data_dupe.keys():
+        cost_data_dupe["infra_cost"]["cost"] = (
+            f"{cost_data_dupe['infra_cost']['cost']:.2f}"
+        )
 
     cost_data_dupe["total"]["cost"] = f"{cost_data_dupe['total']['cost']:.2f}"
 
@@ -298,12 +306,13 @@ def transform_cost_data(
 
     # Compute a total cost for each user under the billing entity,
     # and round each cost to two digits
+    # TODO Fix units
     billing_entity_costs["total"] = {"cost": 0.0, "unit": "USD"}
     for billing_entity_name, costs in billing_entity_costs.items():
         if billing_entity_name == "total":
             continue
         for metric, metric_data in costs.items():
-            if metric == "User Total" or billing_entity_costs == "Cluster Total":
+            if "total" in metric.lower():
                 continue
             billing_entity_costs["total"]["cost"] = (
                 billing_entity_costs["total"]["cost"] + metric_data["cost"]
@@ -332,9 +341,6 @@ def transform_cost_data(
         )
 
         billing_entity_costs_filtered["infra_cost"] = deepcopy(infra_cost)
-        billing_entity_costs_filtered["infra_cost"]["cost"] = (
-            f"{billing_entity_costs_filtered['infra_cost']['cost']:.2f}"
-        )
 
     billing_entity_costs["total"]["cost"] = round(
         billing_entity_costs["total"]["cost"], 2
