@@ -250,8 +250,30 @@ def send_email(
             )
 
 
-# TODO add a `format_data` function
-def transform_data(
+def format_cost_data(cost_data) -> dict[str, dict[str, dict[str, str]]]:
+    """
+    :param cost_data: output from a boto3 'ce' `get_cost_and_usage()` call,
+    transformed by `transform_cost_data()`
+    :type cost_data: dict
+
+    :return: dictionary mapping: users -> cost names -> cost amounts and cost units
+    :rtype: dict[str, dict[str, dict[str, str]]]
+    """
+    cost_data_dupe = deepcopy(cost_data)
+
+    # Transform all costs to strings with two decimal places, like J.KK or XX.YY
+    for billing_entity_name, user_data in cost_data_dupe.items():
+        if billing_entity_name == "total":
+            continue
+        for _, metric_data in user_data.items():
+            metric_data["cost"] = f"{metric_data['cost']:.2f}"
+
+    cost_data_dupe["total"]["cost"] = f"{cost_data_dupe['total']['cost']:.2f}"
+
+    return cost_data_dupe
+
+
+def transform_cost_data(
     cost_data, infra_cost, billing_entity
 ) -> dict[str, dict[str, dict[str, str | float]]]:
     """
@@ -320,17 +342,6 @@ def transform_data(
 
     billing_entity_costs_filtered["total"] = billing_entity_costs["total"]
 
-    # Transform all costs to strings with two decimal places, like J.KK or XX.YY
-    for billing_entity_name, user_data in billing_entity_costs_filtered.items():
-        if billing_entity_name == "total":
-            continue
-        for _, metric_data in user_data.items():
-            metric_data["cost"] = f"{metric_data['cost']:.2f}"
-
-    billing_entity_costs_filtered["total"]["cost"] = (
-        f"{billing_entity_costs_filtered['total']['cost']:.2f}"
-    )
-
     return billing_entity_costs_filtered
 
 
@@ -393,7 +404,11 @@ def main():
     }
 
     for billing_entity in USER_MAPPING.keys():
-        transformed_cost_data = transform_data(cost_data, infra_cost, billing_entity)
+        transformed_cost_data = transform_cost_data(
+            cost_data, infra_cost, billing_entity
+        )
+
+        formatted_cost_data = format_cost_data(transformed_cost_data)
 
         # identify users who incurred charges in the last billing cycle
         active_users = {
@@ -406,7 +421,7 @@ def main():
         }
 
         email_template_params = {
-            "costs": transformed_cost_data,
+            "costs": formatted_cost_data,
             "user_mapping": active_users,
             "billing_group_name": billing_entity,
             "cluster_name": CLUSTER_NAME,
