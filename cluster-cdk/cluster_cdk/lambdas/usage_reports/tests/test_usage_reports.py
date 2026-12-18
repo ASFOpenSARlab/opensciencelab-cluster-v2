@@ -148,7 +148,7 @@ class TestUsageReport:
             "superuser": {
                 "USW2-EC2": {"cost": "0.80", "unit": "USD"},
                 "USW2-EBS-STORAGE": {"cost": "31.72", "unit": "USD"},
-                "User Total": {"cost": "32.51", "unit": "USD"}
+                "User Total": {"cost": "32.51", "unit": "USD"},
             },
             "MOCKLAB": {
                 "USW2-EC2": {"cost": "0.80", "unit": "USD"},
