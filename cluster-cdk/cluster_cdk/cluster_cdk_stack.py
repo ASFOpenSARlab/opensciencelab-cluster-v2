@@ -1930,6 +1930,7 @@ class ClusterCdkStack(Stack):
                 "CLUSTER_NAME": cluster_name,
                 "K8S_NAMESPACE": self.K8s_NAMESPACE,
                 "ALERT_SNS_TOPIC_ARN": cryptnono_email_topic.topic_arn,
+                "LAB_SHORT_NAME": self.LAB_SHORT_NAME,
             },
         )
 
@@ -1970,17 +1971,11 @@ class ClusterCdkStack(Stack):
             "CryptnonoKillSubscriptionFilter",
             log_group=self.jupyter_pods_log_group,
             destination=destinations.LambdaDestination(cryptnono_alert_lambda),
-            filter_pattern=logs.FilterPattern.all(
-                logs.FilterPattern.string_value(
-                    json_field="$.resource.attributes.k8s.container.name",
-                    comparison="=",
-                    value="execwhacker",
-                ),
-                logs.FilterPattern.string_value(
-                    json_field="$.body",
-                    comparison="=",
-                    value="*action*killed*",
-                ),
+            # The log is not json so we need to use a literal filter pattern with proper escaping.
+            # The execwhacker container is the only one that will log `action: killed` so we can filter on that.
+            # The search term can be checked by filtering on All Events within CloudWatch Logs
+            filter_pattern=logs.FilterPattern.literal(
+                r'"\\\"action\\\": \\\"killed\\\"" execwhacker'
             ),
         )
 
