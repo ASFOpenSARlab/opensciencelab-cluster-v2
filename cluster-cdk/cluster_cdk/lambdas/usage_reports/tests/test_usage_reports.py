@@ -12,27 +12,27 @@ USER_MAPPING_MOCK_DATA = {
 GET_USER_COST_DATA_MOCK_DATA = {
     "superuser": {
         "USW2-EC2": {"cost": 0.7971830784, "unit": "USD"},
-        "USW2-EBS-STORAGE": {"cost": 31.7062581715, "unit": "USD"},
+        "USW2-EBS-STORAGE": {"cost": 31.7162581715, "unit": "USD"},
         "USW2-SOMETHING-FREE": {"cost": 0.0, "unit": "USD"},
         "USW2-SOMETHING-ALMOST-FREE": {"cost": 2.4881e-06, "unit": "USD"},
-        "User Total": {"cost": 33.25, "unit": "USD"},
+        "User Total": {"cost": 32.51, "unit": "USD"},
     },
     "johnuser": {
         "USW2-EC2": {"cost": 0.04900000784, "unit": "USD"},
-        "USW2-EBS-STORAGE": {"cost": 0.0005299383, "unit": "USD"},
+        "USW2-EBS-STORAGE": {"cost": 1.0005299383, "unit": "USD"},
         "USW2-SOMETHING-FREE": {"cost": 0.0, "unit": "USD"},
         "USW2-SOMETHING-ALMOST-FREE": {"cost": 1.3969e-06, "unit": "USD"},
-        "User Total": {"cost": 0.049531343, "unit": "USD"},
+        "User Total": {"cost": 1.049531343, "unit": "USD"},
     },
 }
 
 GET_CLUSTER_COST_DATA_MOCK_DATA = {
     "MOCKLAB": {
         "USW2-EC2": {"cost": 0.7971830784, "unit": "USD"},
-        "USW2-EBS-STORAGE": {"cost": 31.7062581715, "unit": "USD"},
+        "SOME-IMPORTANT-COST": {"cost": 11.7062581715, "unit": "USD"},
         "USW2-SOMETHING-FREE": {"cost": 0.0, "unit": "USD"},
         "USW2-SOMETHING-ALMOST-FREE": {"cost": 2.4881e-06, "unit": "USD"},
-        "Cluster Total": {"cost": 33.25, "unit": "USD"},
+        "Cluster Total": {"cost": 12.50, "unit": "USD"},
     },
 }
 
@@ -144,33 +144,18 @@ class TestUsageReport:
             )
             usage_reports.main()
 
-        print(mock_send_email.call_args_list[0].args[0]["costs"])
-        {
-            'superuser': {
-                'USW2-EC2': {'cost': '0.80', 'unit': 'USD'},
-                'USW2-EBS-STORAGE': {'cost': '31.71', 'unit': 'USD'},
-                'User Total': {'cost': '33.25', 'unit': 'USD'}
-            },
-            'MOCKLAB': {
-                'USW2-EC2': {'cost': '0.80', 'unit': 'USD'},
-                'USW2-EBS-STORAGE': {'cost': '31.71', 'unit': 'USD'},
-                'Cluster Total': {'cost': '33.25', 'unit': 'USD'}
-            },
-            'total': {'cost': '65.01', 'unit': 'USD'}
-        }
-
         assert mock_send_email.call_args_list[0].args[0]["costs"] == {
             "superuser": {
                 "USW2-EC2": {"cost": "0.80", "unit": "USD"},
-                "USW2-EBS-STORAGE": {"cost": "31.71", "unit": "USD"},
-                "User Total": {"cost": "33.25", "unit": "USD"}
+                "USW2-EBS-STORAGE": {"cost": "31.72", "unit": "USD"},
+                "User Total": {"cost": "32.51", "unit": "USD"}
             },
             "MOCKLAB": {
                 "USW2-EC2": {"cost": "0.80", "unit": "USD"},
-                "USW2-EBS-STORAGE": {"cost": "31.71", "unit": "USD"},
-                "Cluster Total": {"cost": "33.25", "unit": "USD"}
+                "SOME-IMPORTANT-COST": {"cost": "11.71", "unit": "USD"},
+                "Cluster Total": {"cost": "12.50", "unit": "USD"},
             },
-            "total": {"cost": "98.26", "unit": "USD"}
+            "total": {"cost": "45.02", "unit": "USD"},
         }
         assert (
             mock_send_email.call_args_list[0].args[0]["billing_group_name"] == "admin"
@@ -180,10 +165,11 @@ class TestUsageReport:
         assert mock_send_email.call_args_list[1].args[0]["costs"] == {
             "johnuser": {
                 "USW2-EC2": {"cost": "0.05", "unit": "USD"},
-                "User Total": {"cost": "0.05", "unit": "USD"}
+                "USW2-EBS-STORAGE": {"cost": "1.00", "unit": "USD"},
+                "User Total": {"cost": "1.05", "unit": "USD"},
             },
-            "total": {"cost": "33.30", "unit": "USD"},
-            "infra_cost": {"cost": "33.25", "unit": "USD"}
+            "infra_cost": {"cost": "12.50", "unit": "USD"},
+            "total": {"cost": "13.55", "unit": "USD"},
         }
         assert (
             mock_send_email.call_args_list[1].args[0]["billing_group_name"]
