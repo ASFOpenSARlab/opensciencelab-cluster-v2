@@ -11,7 +11,6 @@ import requests
 from datetime import datetime, timezone
 
 # Import the monitoring library constructs
-import cdk_monitoring_constructs as monitoring  # type: ignore
 
 from aws_cdk import (  # type: ignore
     CfnTag,

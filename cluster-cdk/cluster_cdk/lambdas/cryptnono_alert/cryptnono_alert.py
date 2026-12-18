@@ -77,7 +77,6 @@ def get_user_pod_on_node(namespace: str, node_name: str) -> str:
 
 
 def lambda_handler(event, context):
-
     logger.info("Starting cryptnono alert Lambda...")
 
     logger.info(f"{event=}")
