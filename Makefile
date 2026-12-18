@@ -230,8 +230,15 @@ cluster-test: remove-cdk-out install-reqs
 lambda-test: bundle-lambda-deps bundle-test-lambda-deps bundle-dev-lambda-deps
 	@echo "Running lambda tests for Cluster (${LAB_SHORT_NAME})"
 	export PYTHONPATH="${BUILD_DEV_LAMBDA_DEPS}:${BUILD_TEST_LAMBDA_DEPS}:${BUILD_LAMBDA_DEPS}:$${PYTHONPATH}" && \
-	pytest --log-cli-level=INFO -s -v ./cluster-cdk/cluster_cdk/lambdas/volume_management/ && \
-	pytest --log-cli-level=INFO -s -v ./cluster-cdk/cluster_cdk/lambdas/usage_reports/
+	pytest --log-cli-level=INFO -s -v \
+		--cov=./cluster-cdk/cluster_cdk/lambdas/volume_management/ \
+		--cov=./cluster-cdk/cluster_cdk/lambdas/usage_reports/ \
+		--cov-report xml:/tmp/coverage.xml && \
+		./cluster-cdk/cluster_cdk/lambdas/volume_management/ \
+		./cluster-cdk/cluster_cdk/lambdas/usage_reports/
+
+# 	pytest --log-cli-level=INFO -s -v ./cluster-cdk/cluster_cdk/lambdas/volume_management/ --cov-report xml:/tmp/coverage_volume_management.xml && \
+# 	pytest --log-cli-level=INFO -s -v ./cluster-cdk/cluster_cdk/lambdas/usage_reports/ --cov-report xml:/tmp/coverage_usage_reports.xml
 
 .PHONY := validate-env
 validate-env:
