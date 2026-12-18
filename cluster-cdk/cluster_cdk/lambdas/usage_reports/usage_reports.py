@@ -76,6 +76,16 @@ def set_sso_secret():
 
 
 def get_cluster_cost_data(start_date: datetime, end_date: datetime) -> dict:
+    """
+    :param start_date: Inclusive start date for cost search
+    :type start_date: datetime
+
+    :param end_date: Exclusive start date for cost search
+    :type end_date: datetime
+
+    :return: dictionary mapping clusters to incurred costs
+    :rtype: dict
+    """
     cluster_costs = billing_client.get_cost_and_usage(
         TimePeriod={
             "Start": start_date.strftime(TIME_FORMAT),
@@ -109,6 +119,7 @@ def get_cluster_cost_data(start_date: datetime, end_date: datetime) -> dict:
             "unit": n["Metrics"]["BilledCost"]["Unit"],
         }
 
+    # set `units` only if all units match the first unit in the list
     first_unit = next(iter(costs.items()))[1]["unit"]
     units = first_unit if all([n["unit"] == first_unit for n in costs.values()]) else ""
 
@@ -220,7 +231,6 @@ def send_email(
     if len(cc_emails) > 0:
         email_payload["cc"]["email"] = cc_emails
 
-    # send email to portal
     try:
         send_email_to_portal(email_payload)
         return True
@@ -238,6 +248,90 @@ def send_email(
                 Message=exception_message,
                 Subject=f"Exception alert from {CLUSTER_NAME}",
             )
+
+
+# TODO add a `format_data` function
+def transform_data(
+    cost_data, infra_cost, billing_entity
+) -> dict[str, dict[str, dict[str, str | float]]]:
+    """
+    :param cost_data: output from a boto3 'ce' `get_cost_and_usage()` call
+    :type cost_data: dict
+
+    :param infra_cost: output from a boto3 'ce' `get_cost_and_usage()` call
+    :type infra_cost: dict
+
+    :param billing_entity: the name of the billing entity, must be a key in USER_MAPPING
+    :type billing_entity: str
+
+    :return: dictionary mapping: users -> cost names -> cost amounts and cost units
+    :rtype: dict[str, dict[str, dict[str, str | float]]]
+    """
+    # remove costs for users who aren't associated with a billing entity
+    billing_entity_costs = {
+        username: user_costs
+        for username, user_costs in cost_data.items()
+        if username in USER_MAPPING[billing_entity]
+    }
+
+    # Compute a total cost for each user under the billing entity,
+    # and round each cost to two digits
+    billing_entity_costs["total"] = {"cost": 0.0, "unit": "USD"}
+    for billing_entity_name, costs in billing_entity_costs.items():
+        if billing_entity_name == "total":
+            continue
+        for metric, metric_data in costs.items():
+            if metric == "User Total" or billing_entity_costs == "Cluster Total":
+                continue
+            billing_entity_costs["total"]["cost"] = (
+                billing_entity_costs["total"]["cost"] + metric_data["cost"]
+            )
+            if not metric_data["unit"] == billing_entity_costs["total"]["unit"]:
+                billing_entity_costs["total"]["unit"] = ""
+            metric_data["cost"] = round(metric_data["cost"], 2)
+
+    # Don't show metrics if they're free (cost == 0)
+    # Filter all costs down to only users in USER_MAPPING (not "total" or "infra_cost"
+    # since they don't match the access pattern)
+    billing_entity_costs_filtered = {
+        username: {
+            metric: metric_data
+            for metric, metric_data in user_costs.items()
+            if metric_data.get("cost", 0) >= 0.01
+        }
+        for username, user_costs in billing_entity_costs.items()
+        if any([True for n in USER_MAPPING.values() if username in n])
+    }
+
+    # Add infrastructure costs to non-admin entities
+    if billing_entity != "admin":
+        billing_entity_costs["total"]["cost"] = (
+            billing_entity_costs["total"]["cost"] + infra_cost["cost"]
+        )
+
+        billing_entity_costs_filtered["infra_cost"] = deepcopy(infra_cost)
+        billing_entity_costs_filtered["infra_cost"]["cost"] = (
+            f"{billing_entity_costs_filtered['infra_cost']['cost']:.2f}"
+        )
+
+    billing_entity_costs["total"]["cost"] = round(
+        billing_entity_costs["total"]["cost"], 2
+    )
+
+    billing_entity_costs_filtered["total"] = billing_entity_costs["total"]
+
+    # Transform all costs to strings with two decimal places, like J.KK or XX.YY
+    for billing_entity_name, user_data in billing_entity_costs_filtered.items():
+        if billing_entity_name == "total":
+            continue
+        for _, metric_data in user_data.items():
+            metric_data["cost"] = f"{metric_data['cost']:.2f}"
+
+    billing_entity_costs_filtered["total"]["cost"] = (
+        f"{billing_entity_costs_filtered['total']['cost']:.2f}"
+    )
+
+    return billing_entity_costs_filtered
 
 
 def main():
@@ -282,11 +376,11 @@ def main():
         end_date=end_date,
     )
 
+    email_template = JINJA_LOADER.get_template("usage_report_email.j2")
+
     if "admin" in USER_MAPPING:
         USER_MAPPING["admin"].append(CLUSTER_NAME)
         cost_data = cost_data | cluster_cost_data
-
-    email_template = JINJA_LOADER.get_template("usage_report_email.j2")
 
     num_billing_entities = len(USER_MAPPING.keys())
     if "admin" in USER_MAPPING.keys() and len(USER_MAPPING.keys()) > 1:
@@ -298,76 +392,23 @@ def main():
         "unit": cluster_cost_data[CLUSTER_NAME]["Cluster Total"]["unit"],
     }
 
-    for entity in USER_MAPPING.keys():
-        entity_costs = {
-            username: user_costs
-            for username, user_costs in cost_data.items()
-            if username in USER_MAPPING[entity]
-        }
+    for billing_entity in USER_MAPPING.keys():
+        transformed_cost_data = transform_data(cost_data, infra_cost, billing_entity)
 
-        entity_costs["total"] = {"cost": 0.0, "unit": "USD"}
-        for entity_name, costs in entity_costs.items():
-            if entity_name == "total":
-                continue
-            for metric, metric_data in costs.items():
-                if metric == "User Total" or entity_costs == "Cluster Total":
-                    continue
-                entity_costs["total"]["cost"] = (
-                    entity_costs["total"]["cost"] + metric_data["cost"]
-                )
-                if not metric_data["unit"] == entity_costs["total"]["unit"]:
-                    entity_costs["total"]["unit"] = ""
-                metric_data["cost"] = round(metric_data["cost"], 2)
-
-        if entity != "admin":
-            entity_costs["infra_cost"] = infra_cost
-            entity_costs["total"]["cost"] = (
-                entity_costs["total"]["cost"] + infra_cost["cost"]
-            )
-
-        entity_costs["total"]["cost"] = round(entity_costs["total"]["cost"], 2)
-
-        entity_costs_filtered = {
-            username: {
-                metric: metric_data
-                for metric, metric_data in user_costs.items()
-                if metric_data.get("cost", 0) >= 0.01
-            }
-            for username, user_costs in entity_costs.items()
-            if any([True for n in USER_MAPPING.values() if username in n])
-        }
-
-        for entity_name, user_data in entity_costs_filtered.items():
-            if entity_name == "total":
-                continue
-            for _, metric_data in user_data.items():
-                metric_data["cost"] = f"{metric_data['cost']:.2f}"
-
-        entity_costs_filtered["total"] = entity_costs["total"]
-
-        if entity != "admin":
-            entity_costs_filtered["infra_cost"] = deepcopy(infra_cost)
-            entity_costs_filtered["infra_cost"]["cost"] = (
-                f"{entity_costs_filtered['infra_cost']['cost']:.2f}"
-            )
-
-        entity_costs_filtered["total"]["cost"] = (
-            f"{entity_costs_filtered['total']['cost']:.2f}"
-        )
-
+        # identify users who incurred charges in the last billing cycle
         active_users = {
             cost_entity: [
                 user
                 for user in USER_MAPPING[cost_entity]
-                if user in entity_costs_filtered
+                if user in transformed_cost_data
             ]
             for cost_entity in USER_MAPPING
         }
 
         email_template_params = {
-            "costs": entity_costs_filtered,
+            "costs": transformed_cost_data,
             "user_mapping": active_users,
-            "billing_group_name": entity,
+            "billing_group_name": billing_entity,
             "cluster_name": CLUSTER_NAME,
             "timespan": timespan,
             "time_str": time_str,
@@ -375,11 +416,11 @@ def main():
 
         cc_users = ["osl-admin"]
         recipient = "osl-admin"
-        if len(USER_MAPPING[entity]) == 1:
-            recipient = USER_MAPPING[entity][0]
-        if len(USER_MAPPING[entity]) > 1:
-            recipient = USER_MAPPING[entity][0]
-            cc_users = cc_users + USER_MAPPING[entity][1:]
+        if len(USER_MAPPING[billing_entity]) == 1:
+            recipient = USER_MAPPING[billing_entity][0]
+        if len(USER_MAPPING[billing_entity]) > 1:
+            recipient = USER_MAPPING[billing_entity][0]
+            cc_users = cc_users + USER_MAPPING[billing_entity][1:]
 
         send_email(
             email_template_params,
