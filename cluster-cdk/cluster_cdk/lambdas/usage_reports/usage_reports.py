@@ -391,8 +391,11 @@ def main():
         )
 
 
-def lambda_handler(_event, _context):
+def lambda_handler(event, _context):
     try:
+        if event.get("cadence"):
+            global CADENCE 
+            CADENCE = event.get("cadence")
         main()
     except Exception:
         logger.exception("Uncaught Exception:")

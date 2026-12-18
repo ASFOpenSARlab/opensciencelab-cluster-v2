@@ -1230,75 +1230,67 @@ class ClusterCdkStack(Stack):
         #####################################################################
 
         if self.IS_USAGE_REPORTS_ENABLED:
-            usage_reports_default_props = {
-                "runtime": lambda_.Runtime.PYTHON_3_13,
-                "memory_size": 1769,
-                "timeout": Duration.minutes(15),
-                "handler": "usage_reports.lambda_handler",
-                "code": lambda_.Code.from_asset(
+
+            usage_reports_lambda = lambda_.Function(
+                self,
+                id=f"{self.LAB_SHORT_NAME}_usage_reports",
+                description=f"{self.LAB_SHORT_NAME} Usage Reports Lambda",
+                runtime=lambda_.Runtime.PYTHON_3_13,
+                memory_size=1769,
+                timeout=Duration.minutes(15),
+                handler="usage_reports.lambda_handler",
+                code=lambda_.Code.from_asset(
                     path="cluster_cdk/lambdas/usage_reports/",
                 ),
-            }
-
-            usage_reports_default_environment = {
-                "CLUSTER_NAME": cluster_name,
-                "LAB_SHORT_NAME": self.LAB_SHORT_NAME,
-                "PORTAL_DOMAINS": self.PORTAL_DOMAINS,
-                "SSO_SECRET_ARN": self.sso_token.secret_arn,
-                "ALERT_SNS_TOPIC_ARN": self.alert_sns_topic.topic_arn,
-            }
-
-            usage_report_lambdas = {
-                "MONTHLY": {
-                    "lambda": ...,
-                    "cron": ...,
-                    "schedule": self.USAGE_REPORTS_MONTHLY_CRON_SCHEDULE,
+                environment={
+                    "CLUSTER_NAME": cluster_name,
+                    "LAB_SHORT_NAME": self.LAB_SHORT_NAME,
+                    "PORTAL_DOMAINS": self.PORTAL_DOMAINS,
+                    "SSO_SECRET_ARN": self.sso_token.secret_arn,
+                    "ALERT_SNS_TOPIC_ARN": self.alert_sns_topic.topic_arn,
                 },
-            }
-            if self.USAGE_REPORTS_WEEKLY_CRON_SCHEDULE:
-                usage_report_lambdas["WEEKLY"] = {
-                    "lambda": ...,
-                    "cron": ...,
-                    "schedule": self.USAGE_REPORTS_WEEKLY_CRON_SCHEDULE,
-                }
+            )
+            # Add the requirements lambda layer
+            usage_reports_lambda.add_layers(self.requirements_layer)
 
-            for cadence in usage_report_lambdas:
-                usage_reports_lambda = lambda_.Function(
-                    self,
-                    id=f"{self.LAB_SHORT_NAME}_usage_reports_{cadence.lower()}",
-                    description=f"{self.LAB_SHORT_NAME} {cadence.capitalize()} Usage Reports Lambda",
-                    **usage_reports_default_props,
-                    environment={
-                        **usage_reports_default_environment,
-                        "CADENCE": cadence,
-                    },
+            # Grant lambda the access it needs to read from Cost Explorer
+            usage_reports_lambda.add_to_role_policy(
+                iam.PolicyStatement(
+                    effect=iam.Effect.ALLOW,
+                    actions=["ce:GetCostAndUsage"],
+                    resources=["*"],
                 )
+            )
 
-                # Add the requirements lambda layer
-                usage_reports_lambda.add_layers(self.requirements_layer)
-
-                # Grant lambda the access it needs to read from Cost Explorer
-                usage_reports_lambda.add_to_role_policy(
-                    iam.PolicyStatement(
-                        effect=iam.Effect.ALLOW,
-                        actions=["ce:GetCostAndUsage"],
-                        resources=["*"],
-                    )
-                )
-
-                # Create a CloudWatch Event Rule to trigger the usage reports lambda on a schedule
-                usage_reports_cron_schedule_rule = events.Rule(
-                    self,
-                    id=f"{self.LAB_SHORT_NAME}_usage_reports_rule_{cadence.lower()}",
-                    description=f"Triggers {cadence.capitalize()} Usage Reports Lambda",
-                    schedule=events.Schedule.expression(
-                        f"cron({self.USAGE_REPORTS_CRON_SCHEDULE})"
-                    ),
-                    targets=[targets.LambdaFunction(usage_reports_lambda)],
-                )
-
-                usage_report_lambdas[cadence]["lambda"] = usage_reports_lambda
-                usage_report_lambdas[cadence]["cron"] = usage_reports_cron_schedule_rule
+            # Create a CloudWatch Event Rule to trigger the usage reports lambda on a schedule
+            _ = events.Rule(
+                self,
+                id=f"{self.LAB_SHORT_NAME}_usage_reports_rule_weekly",
+                description="Triggers Weekly Usage Reports Lambda",
+                schedule=events.Schedule.expression(
+                    f"cron({self.USAGE_REPORTS_WEEKLY_CRON_SCHEDULE})"
+                ),
+                targets=[targets.LambdaFunction(
+                    usage_reports_lambda,
+                    event=events.RuleTargetInput.from_object({
+                        "cadence": "WEEKLY",
+                    }),
+                )],
+            )
+            _ = events.Rule(
+                self,
+                id=f"{self.LAB_SHORT_NAME}_usage_reports_rule_monthly",
+                description="Triggers Monthly Usage Reports Lambda",
+                schedule=events.Schedule.expression(
+                    f"cron({self.USAGE_REPORTS_MONTHLY_CRON_SCHEDULE})"
+                ),
+                targets=[targets.LambdaFunction(
+                    usage_reports_lambda,
+                    event=events.RuleTargetInput.from_object({
+                        "cadence": "MONTHLY",
+                    }),
+                )],
+            )
 
         #####################################################################
         #
