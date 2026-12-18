@@ -189,7 +189,7 @@ CDKToolkit cloudformation template should be installed in account
 Go to Settings > Secrets and variables > Actions.
 
 There are three levels of precedence: Organization, Repository, and Environment.
-Defaults for production OpenSARLab are held in Repository. Overrides are usually in Environment.
+Defaults for production deployments are held in Repository. Overrides are usually in Environment.
 
 To add an environment, go to Settings > Environments, click _New Environment_, name the enviroment with the LAB_SHORT_NAME value,
 and click Configure Environment.
@@ -246,6 +246,21 @@ SNAPSHOT_GRACEPERIOD_DAYS=1           # Number of days to retain snapshot past d
 # Volume and snapshot lifecycle times
 DAYS_TILL_VOLUME_DELETION=2             # Number of days after server stop when the user's volume will be deleted
 DAYS_TILL_SNAPSHOT_DELETION=7           # Number of days after server stop when the user's snapshot will be deleted
+
+# Billing Reporting
+
+IS_USAGE_REPORTS_ENABLED="true"
+USAGE_REPORTS_MONTHLY_CRON_SCHEDULE="0 0 2 * ? *" # Run at 12AM on the 2nd of every month
+USAGE_REPORTS_WEEKLY_CRON_SCHEDULE="0 0 ? * 2 *" # Run at 12AM every Tuesday
+
+## "BILLING_ENTITY" is an arbitrary string ("admin" is a special case and includes cluster costs)
+## "USERS" is a list[str] of OSL usernames
+## ex. { "admin": ["admin1", "admin2", ...], ... }
+## NOTE: Billing emails will only be sent to the first username in the list of USERS
+USER_MAPPING='{"BILLING_ENTITY": USERS}'
+
+# A comma-seperated list of emails to include on every billing email (all entities)
+USAGE_REPORT_CC_EMAILS="user1@email.com,user2@email.com"
 ```
 
 ### Validate Environment  (_2 minutes_)
