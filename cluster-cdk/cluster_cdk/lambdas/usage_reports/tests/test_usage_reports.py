@@ -144,6 +144,21 @@ class TestUsageReport:
             )
             usage_reports.main()
 
+        print(mock_send_email.call_args_list[0].args[0]["costs"])
+        {
+            'superuser': {
+                'USW2-EC2': {'cost': '0.80', 'unit': 'USD'},
+                'USW2-EBS-STORAGE': {'cost': '31.71', 'unit': 'USD'},
+                'User Total': {'cost': '33.25', 'unit': 'USD'}
+            },
+            'MOCKLAB': {
+                'USW2-EC2': {'cost': '0.80', 'unit': 'USD'},
+                'USW2-EBS-STORAGE': {'cost': '31.71', 'unit': 'USD'},
+                'Cluster Total': {'cost': '33.25', 'unit': 'USD'}
+            },
+            'total': {'cost': '65.01', 'unit': 'USD'}
+        }
+
         assert mock_send_email.call_args_list[0].args[0]["costs"] == {
             "superuser": {
                 "USW2-EC2": {"cost": "0.80", "unit": "USD"},
