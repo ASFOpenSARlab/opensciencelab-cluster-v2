@@ -1,6 +1,7 @@
 import os
 import tomllib  # type: ignore
 import pathlib
+import secrets
 from string import Template
 import json
 import re
@@ -10,7 +11,6 @@ import requests
 from datetime import datetime, timezone
 
 # Import the monitoring library constructs
-import cdk_monitoring_constructs as monitoring  # type: ignore
 
 from aws_cdk import (  # type: ignore
     CfnTag,
@@ -29,6 +29,7 @@ from aws_cdk import (  # type: ignore
     aws_iam as iam,
     aws_lambda as lambda_,
     aws_logs as logs,
+    aws_logs_destinations as destinations,
     aws_secretsmanager as secretsmanager,
     aws_events as events,
     aws_events_targets as targets,
@@ -50,6 +51,9 @@ class ClusterCdkStack(Stack):
         #    Setup Environment
         #
         #####################################################################
+
+        # Generates a fresh 256-bit token every time `cdk deploy` runs
+        self.prometheus_scraper_token = secrets.token_hex(32)
 
         self.LAB_SHORT_NAME = os.environ["LAB_SHORT_NAME"]
         cluster_name = os.environ["LAB_SHORT_NAME"]
@@ -191,46 +195,373 @@ class ClusterCdkStack(Stack):
         )
 
         # https://docs.aws.amazon.com/cdk/api/v2/python/aws_cdk.aws_eks/README.html#add-ons
+        # By explicitly declaring these add-ons, they are no longer self-managed by CDK.
+        # Self-managed add-ons do not automatically upgrade when you bump your EKS Kubernetes version.
         eks.Addon(
             self,
             "CniAddon",
             addon_name="vpc-cni",
             addon_version="v1.23.2-eksbuild.12",
             cluster=self.cluster,
-            # configuration_values={},
         )
-        eks.Addon(  # Check if needed
+        eks.Addon(
             self,
             "CoreDnsAddon",
             addon_name="coredns",
             addon_version="v1.14.7-eksbuild.35",
             cluster=self.cluster,
-            # configuration_values={},
         )
 
-        ## Look up latest default version of amazon-cloudwatch-observability:
-        # aws eks describe-addon-versions \
-        #   --addon-name amazon-cloudwatch-observability \
-        #   --kubernetes-version 1.35 \
-        #   --query "addons[0].addonVersions[?compatibilities[0].defaultVersion]"
-        self.cw_observe_addon = eks.Addon(
-            self,
-            "CloudwatchObserv",
-            addon_name="amazon-cloudwatch-observability",
-            addon_version="v7.0.1-eksbuild.1",
-            cluster=self.cluster,
-        )
-
-        self.cw_observe_addon.node.add_dependency(self.cluster)
-
-        eks.Addon(  # Check if needed
+        eks.Addon(
             self,
             "KubeProxyAddon",
             addon_name="kube-proxy",
             addon_version="v1.37.0-eksbuild.39",
             cluster=self.cluster,
-            # configuration_values={},
         )
+
+        #####################################################################
+        #
+        #    Configure sending metrics and logs to CloudWatch
+        #
+        #####################################################################
+
+        # Custom log group and streams to hold jupyter and cryptnono application logs
+        # Don't delete on stack deletion and retain logs for one year
+        # The log group will be populated by logs via the amazon-cloudwatch-observability add-on's custom filelog receivers and the CloudWatch Agent DaemonSet
+        jupyter_pods_log_group_name = f"/aws/eks/{self.LAB_SHORT_NAME}/pods"
+
+        jupyter_pod_log_group_retention = logs.LogRetention(
+            self,
+            "JupyterPodLogGroupRetention",
+            log_group_name=jupyter_pods_log_group_name,
+            retention=logs.RetentionDays.ONE_YEAR,
+            removal_policy=RemovalPolicy.RETAIN,
+        )
+
+        self.jupyter_pods_log_group = logs.LogGroup.from_log_group_name(
+            self,
+            "JupyterPodLogGroup",
+            jupyter_pods_log_group_name,
+        )
+
+        self.jupyter_pods_log_group.node.add_dependency(jupyter_pod_log_group_retention)
+
+        # Define your list of log streams
+        stream_names = ["jupyter", "cryptnono"]
+
+        # Share one policy object across all custom resources
+        log_stream_policy = cr.AwsCustomResourcePolicy.from_sdk_calls(
+            resources=[self.jupyter_pods_log_group.log_group_arn]
+        )
+
+        # Ensure log streams exist
+        # If log stream already exists, no error will be thrown
+        for stream_name in stream_names:
+            cr.AwsCustomResource(
+                self,
+                f"EnsureLogStreamExists-{stream_name}",  # Must be unique per construct
+                on_create=cr.AwsSdkCall(
+                    service="CloudWatchLogs",
+                    action="createLogStream",
+                    parameters={
+                        "logGroupName": self.jupyter_pods_log_group.log_group_name,
+                        "logStreamName": stream_name,
+                    },
+                    physical_resource_id=cr.PhysicalResourceId.of(
+                        f"{self.jupyter_pods_log_group.log_group_name}-{stream_name}"
+                    ),
+                    ignore_error_codes_matching="ResourceAlreadyExistsException",
+                ),
+                policy=log_stream_policy,
+            )
+
+        ## Look up latest default version of amazon-cloudwatch-observability:
+        # aws eks describe-addon-versions \
+        #   --addon-name amazon-cloudwatch-observability \
+        #   --kubernetes-version 1.37 \
+        #   --query "addons[0].addonVersions[?compatibilities[0].defaultVersion]"
+        #
+        # Add-on documentation can be found at https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/eks-observability-addon-configure.html
+        self.cw_observe_addon = eks.Addon(
+            self,
+            "CloudwatchObserv",
+            addon_name="amazon-cloudwatch-observability",
+            addon_version="v8.0.1-eksbuild.1",
+            cluster=self.cluster,
+            # The configuration_values section overrides all default values for the add-on.
+            configuration_values={
+                # Disable Application Signal - which is a service that allows you to monitor the health of your applications and services running on AWS.
+                # Amazon CloudWatch Application Signals is an OpenTelemetry-compatible Application Performance Monitoring (APM) capability that automatically instruments applications on AWS without requiring code changes or custom dashboards.
+                "applicationSignals": {"enabled": False},
+                # Classic metrics are no longer being used.
+                "containerInsights": {"enabled": False},
+                # Collects node and pod metrics natively via OTLP without extra RBAC.
+                # Default logs off. Application logs will be sent through a custom agent.
+                "otelContainerInsights": {"enabled": True, "logs": {"enabled": False}},
+                # Scrapes PodMonitor/ServiceMonitor targets labeled cloudwatch=true
+                "otelPrometheusMonitor": {
+                    "enabled": True,
+                    # So the OpenTelemetry Target Allocator can read the bearer token secret
+                    "readSecrets": True,
+                    # Default prometheus scrape interval
+                    "scrapeInterval": "60s",
+                    # Tells the target allocator to only discover and scrape PodMonitor resources that carry the label
+                    "podMonitorSelector": {
+                        "matchLabels": {
+                            "cloudwatch": "true",
+                            "osl.asf/lab-short-name": self.LAB_SHORT_NAME,
+                        }
+                    },
+                    # Acts as an intentional "match nothing" filter for ServiceMonitor resources.
+                    # In Prometheus Operator / target allocator schemas, leaving a selector empty ({}) or omitting it can cause the scraper to match every ServiceMonitor in the cluster by default; using a dummy non-existent label guarantees zero ServiceMonitor targets are scraped.
+                    "serviceMonitorSelector": {
+                        "matchLabels": {"thisshouldnotbefoundqwqwqwq": "true"}
+                    },
+                },
+                # "otelFilters" only works at the cluster-wide namespace/label level and cannot evaluate container names or pod name prefixes conditionally per namespace
+                "otelFilters": {
+                    # Drops all pod and container metrics and logs coming from the namespaces.
+                    "namespaces": {
+                        "exclude": ["autoscaler", "amazon-cloudwatch", "kube-system"]
+                    },
+                    # Suppress "Summary datapoints are not supported" warnings
+                    "metricNames": {
+                        "exclude": [
+                            "go_gc_duration_seconds",
+                        ]
+                    },
+                },
+                # Prevent the amazon-cloudwatch-observability add-on from deploying Fluent Bit to collect and ship pod/container stdout and stderr logs to CloudWatch Logs.
+                "containerLogs": {"enabled": False},
+                # In the amazon-cloudwatch-observability add-on's default configuration, the agents array actually defines two agents out of the box — "cloudwatch-agent" and "cloudwatch-agent-cluster-scraper" — so explicitly specifying "agents": [{"name": "cloudwatch-agent"}] overrides that default list down to a single agent.
+                # This also allows the custom scraper to not have any port conflicts.
+                "agents": [{"name": "cloudwatch-agent"}],
+                "agent": {
+                    "otelConfig": {
+                        # sigv4auth is an OpenTelemetry Collector authentication extension that automatically signs outgoing HTTP requests with AWS Signature Version 4 (SigV4) credentials.
+                        # It acts as the security bridge between the EKS node's IAM role and the Amazon CloudWatch OTLP endpoint (https://monitoring.<region>.amazonaws.com).
+                        "extensions": {
+                            "sigv4auth/custom-monitoring": {
+                                "region": self.region,
+                                "service": "monitoring",
+                            },
+                            "sigv4auth/custom-logs": {
+                                "region": self.region,
+                                "service": "logs",
+                            },
+                        },
+                        # The processors section defines two processors: filter/not-pvc and batch/custom-logs.
+                        # The filter/not-pvc processor filters out metrics that are not related to persistent volume claims (PVCs) by checking the custom k8s.volume.type attribute.
+                        # The batch/custom-logs processor batches log records before sending them to the exporter.
+                        "processors": {
+                            "filter/not-pvc": {
+                                "error_mode": "ignore",
+                                "metrics": {
+                                    "datapoint": [
+                                        'resource.attributes["k8s.volume.type"] != "persistentVolumeClaim"'
+                                    ],
+                                },
+                            },
+                            # Enriches logs with k8s.node.name by matching the pod UID/IP
+                            "k8sattributes/custom": {
+                                "auth_type": "serviceAccount",
+                                "passthrough": False,
+                                "pod_association": [
+                                    {
+                                        "sources": [
+                                            {
+                                                "from": "resource_attribute",
+                                                "name": "k8s.pod.uid",
+                                            }
+                                        ]
+                                    },
+                                    {
+                                        "sources": [
+                                            {
+                                                "from": "resource_attribute",
+                                                "name": "k8s.pod.name",
+                                            }
+                                        ]
+                                    },
+                                ],
+                                "extract": {
+                                    "metadata": [
+                                        "k8s.node.name",
+                                    ],
+                                },
+                            },
+                            "batch/custom-logs": {},
+                        },
+                        # Receivers are used to collect metrics and logs from various sources.
+                        "receivers": {
+                            # Scrapes the node's kubelet /stats/summary endpoint (port 10250) specifically for "metric_groups": ["volume"] to pull per-PVC disk usage and capacity.
+                            # Keeps the "k8s.volume.type" to be used by the filter/not-pvc processor to only allow PVC metrics to be exported.
+                            "kubeletstats": {
+                                "collection_interval": "60s",
+                                "auth_type": "serviceAccount",
+                                "endpoint": "https://${env:HOST_IP}:10250",
+                                "insecure_skip_verify": True,
+                                "metric_groups": ["volume"],
+                                "extra_metadata_labels": ["k8s.volume.type"],
+                            },
+                            # For filelogs, Kubernetes formats node pod log paths as /var/log/pods/<namespace>_<pod-name>_<uid>/<container-name>/<restart>.log
+                            "filelog/jupyter": {
+                                "include": [
+                                    # Include only logs from the hub and jupyter-username pods within the jupyter namespace
+                                    "/var/log/pods/jupyter_hub-*/*/*.log",
+                                    "/var/log/pods/jupyter_jupyter-*/*/*.log",
+                                ],
+                                "include_file_path": True,
+                                "operators": [
+                                    {"type": "container", "id": "container-parser"},
+                                ],
+                            },
+                            "filelog/cryptnono": {
+                                # Include all logs from any pod running in the cryptnono namespace
+                                "include": [
+                                    "/var/log/pods/cryptnono_*/*/*.log",
+                                ],
+                                "include_file_path": True,
+                                "operators": [
+                                    {"type": "container", "id": "container-parser"},
+                                ],
+                            },
+                        },
+                        # Pushes those custom OTel volume metrics directly to the CloudWatch OTLP endpoint (monitoring.<region>.amazonaws.com), because the add-on doesn't automatically wire up a custom kubeletstats receiver to its internal exporter.
+                        # Pushes logs to CloudWatch Logs (logs.<region>.amazonaws.com) with the log group /aws/eks/<cluster-name>/pods and log streams jupyter and cryptnono.
+                        "exporters": {
+                            "otlphttp/monitoring-volumes": {
+                                "endpoint": f"https://monitoring.{self.region}.amazonaws.com",
+                                "auth": {
+                                    "authenticator": "sigv4auth/custom-monitoring",
+                                },
+                            },
+                            "otlphttp/logs-jupyter": {
+                                "endpoint": f"https://logs.{self.region}.amazonaws.com",
+                                "auth": {
+                                    "authenticator": "sigv4auth/custom-logs",
+                                },
+                                "headers": {
+                                    "x-aws-log-group": f"/aws/eks/{self.LAB_SHORT_NAME}/pods",
+                                    "x-aws-log-stream": "jupyter",
+                                },
+                            },
+                            "otlphttp/logs-cryptnono": {
+                                "endpoint": f"https://logs.{self.region}.amazonaws.com",
+                                "auth": {
+                                    "authenticator": "sigv4auth/custom-logs",
+                                },
+                                "headers": {
+                                    "x-aws-log-group": f"/aws/eks/{self.LAB_SHORT_NAME}/pods",
+                                    "x-aws-log-stream": "cryptnono",
+                                },
+                            },
+                        },
+                        # Connect the receivers to the exporters, including authentication
+                        "service": {
+                            "extensions": [
+                                "sigv4auth/custom-monitoring",
+                                "sigv4auth/custom-logs",
+                            ],
+                            "pipelines": {
+                                "metrics/volumes": {
+                                    "receivers": ["kubeletstats"],
+                                    "processors": ["filter/not-pvc"],
+                                    "exporters": ["otlphttp/monitoring-volumes"],
+                                },
+                                "logs/jupyter": {
+                                    "receivers": ["filelog/jupyter"],
+                                    "processors": [
+                                        "k8sattributes/custom",
+                                        "batch/custom-logs",
+                                    ],
+                                    "exporters": ["otlphttp/logs-jupyter"],
+                                },
+                                "logs/cryptnono": {
+                                    "receivers": ["filelog/cryptnono"],
+                                    "processors": [
+                                        "k8sattributes/custom",
+                                        "batch/custom-logs",
+                                    ],
+                                    "exporters": ["otlphttp/logs-cryptnono"],
+                                },
+                            },
+                        },
+                    }
+                },
+            },
+        )
+
+        self.cw_observe_addon.node.add_dependency(self.jupyter_pods_log_group)
+
+        # Create a k8s secret to hold the metrics scraper token so that the OpenTelemetry Target Allocator can read it and use it to scrape the hub pod metrics endpoint.
+        self.metrics_secret = self.cluster.add_manifest(
+            "MetricsScraperSecret",
+            {
+                "apiVersion": "v1",
+                "kind": "Secret",
+                "metadata": {
+                    "name": "prometheus-scraper-token",
+                    "namespace": "amazon-cloudwatch",
+                },
+                "type": "Opaque",
+                "stringData": {"token": self.prometheus_scraper_token},
+            },
+        )
+
+        """
+        Add a manifest to scrape the hub pod metric endpoint.
+
+        https://prometheus-operator.dev/docs/api-reference/api/#monitoring.coreos.com/v1.PodMonitor
+        """
+        jupyterhub_monitor = self.cluster.add_manifest(
+            "JupyterHubPodMonitor",
+            {
+                "apiVersion": "monitoring.coreos.com/v1",
+                "kind": "PodMonitor",
+                "metadata": {
+                    "name": "jupyterhub-metrics",
+                    "namespace": "amazon-cloudwatch",
+                    "labels": {
+                        "cloudwatch": "true",
+                        "osl.asf/lab-short-name": self.LAB_SHORT_NAME,
+                    },
+                },
+                "spec": {
+                    # Only scrape pods in the 'jupyter' namespace that have the label 'component=hub' (ie, the core JupyterHub pod)
+                    "namespaceSelector": {"matchNames": [self.K8s_NAMESPACE]},
+                    "selector": {"matchLabels": {"component": "hub"}},
+                    "podMetricsEndpoints": [
+                        {
+                            "port": "http",
+                            "path": f"/lab/{self.LAB_SHORT_NAME}/hub/metrics",
+                            "interval": "60s",
+                            "scrapeTimeout": "10s",
+                            "authorization": {
+                                "type": "Bearer",
+                                "credentials": {
+                                    "name": "prometheus-scraper-token",
+                                    "key": "token",
+                                },
+                            },
+                            # Prometheus summary metrics (such as python_gc_duration_seconds or request_duration_seconds quantiles exposed by JupyterHub) produce quantile labels (quantile="0.5", quantile="0.9", etc.) that CloudWatch's OTLP endpoint rejects.
+                            # Drop "quantile" metrics so they don't flood CloudWatch with errors like "Summary datapoints are not supported"
+                            "metricRelabelings": [
+                                {
+                                    "sourceLabels": ["quantile"],
+                                    "regex": ".+",
+                                    "action": "drop",
+                                }
+                            ],
+                        }
+                    ],
+                },
+            },
+        )
+
+        jupyterhub_monitor.node.add_dependency(self.cw_observe_addon)
+        jupyterhub_monitor.node.add_dependency(self.metrics_secret)
 
         #####################################################################
         #
@@ -248,7 +579,9 @@ class ClusterCdkStack(Stack):
             secret_string_value=SecretValue.unsafe_plain_text(
                 "ReplaceMeOrYouWillAlwaysFail"
             ),
-            # removal_policy=None  # Don't set removal policy so that the following custom resource can delete the secret
+            # Don't set removal policy so that the following custom resource can delete the secret
+            # If removal_policy was set to RemovalPolicy.DESTROY, it would still have to wait the 7-30 days to be deleted
+            # removal_policy=None
         )
 
         ####
@@ -861,6 +1194,7 @@ class ClusterCdkStack(Stack):
                 ),
             },
             "hub": {
+                "authenticatePrometheus": True,
                 "image": {
                     "name": self.JUPYTER_HUB_IMAGE_PATH,
                     "tag": self.JUPYTER_HUB_IMAGE_TAG,
@@ -914,6 +1248,7 @@ class ClusterCdkStack(Stack):
                     "CLUSTER_NAME": cluster_name,
                     "AZ_NAME": f"{self.region}{self.AZ_LETTER}",
                     "K8s_NAMESPACE": self.K8s_NAMESPACE,
+                    "PROMETHEUS_SCRAPER_TOKEN": self.prometheus_scraper_token,
                 },
                 "extraFiles": (
                     {}
@@ -1562,40 +1897,18 @@ class ClusterCdkStack(Stack):
         #
         #    Cryptnono CloudWatch Notifications
         #
-        #    When cloudwatch receive logs matching `log_processed.action = "killed"` and `kubernetes.container_name = "execwhacker"` an alarm will be triggered.
-        #    This alarm will show up on the cloudwatch dashboard and will also trigger a SNS topic. Attached to this topic is an email.
+        #    When cloudwatch receive logs matching `$.body = "*action*killed*"` and `$.resource.attributes.k8s.container.name" = "execwhacker"` a lambda will be triggered.
+        #    The lambda will parse the username and then send a SNS topic. This topic will start an email sending all info.
         #
         #####################################################################
-
-        jupyter_application_log_group_name = (
-            f"/aws/containerinsights/{cluster_name}/application"
-        )
-
-        # Cryptnono notifications are looking within the jupyter applications log group
-        # Since there is no guarantee that the log group will exist when cryptnono is deployed, we can create the log group if it doesn't exist.
-        # If it already exists, it will gracefully apply the removal and retention (never delete) policies without crashing.
-        jupyter_application_log_group_retention = logs.LogRetention(
-            self,
-            "CryptnonoJupyterHubAppSafeLogGroup",
-            log_group_name=jupyter_application_log_group_name,
-            retention=logs.RetentionDays.INFINITE,
-            removal_policy=RemovalPolicy.RETAIN,
-        )
-
-        # Check the existing jupyter log group (created as needed from the previous action)
-        cryptnono_log_group = logs.LogGroup.from_log_group_name(
-            self,
-            "CryptnonoJupyterHubAppLogs",
-            jupyter_application_log_group_name,
-        )
 
         # Create the messaging topic
         # Note that any changes in the display name must be accompied by a change in the topic anme. For some reason, changing only one is disliked.
         cryptnono_email_topic = sns.Topic(
             self,
             "CryptnonoKillEventAlertTopic",
-            display_name=f"{cluster_name} - Cryptnono Kill Event Alert",
-            topic_name=f"{cluster_name}-cryptnono-alert-sns",
+            display_name=f"Cryptnono Kill Event Alert - {cluster_name}",
+            topic_name=f"cryptnono-alert-sns-{cluster_name}",
         )
 
         # Subscribe your inbox (AWS will send a confirmation email you must click)
@@ -1603,116 +1916,119 @@ class ClusterCdkStack(Stack):
             sns_subs.EmailSubscription(self.CRYPTNONO_ALERT_EMAIL)
         )
 
-        # Scan for a specific text fragment within the log group. If found, count as one event
-        cryptnono_metric_filter = logs.MetricFilter(
+        cryptnono_alert_lambda = lambda_.Function(
             self,
-            "CryptnonoTextMatcherFilter",
-            log_group=cryptnono_log_group,
-            metric_namespace=f"{cluster_name}-Cryptnono",
-            metric_name="Cryptnono Kill Event Count",
-            filter_pattern=logs.FilterPattern.literal(
-                '{ ( $.log_processed.action = "killed" && $.kubernetes.container_name = "execwhacker" ) }'
+            description=f"Cryptnono Alert Lambda - {self.LAB_SHORT_NAME}",
+            id=f"{self.LAB_SHORT_NAME}_cryptnono_alert",
+            runtime=lambda_.Runtime.PYTHON_3_13,
+            memory_size=512,
+            timeout=Duration.minutes(2),
+            handler="cryptnono_alert.lambda_handler",
+            code=lambda_.Code.from_asset(
+                path="cluster_cdk/lambdas/cryptnono_alert/",
+                exclude=["test", "test/*", "__pycache__", "*.pyc"],
             ),
-            metric_value="1",  # Increment by 1 for every single match
-            unit=cloudwatch.Unit.COUNT,
+            environment={
+                "CLUSTER_NAME": cluster_name,
+                "K8S_NAMESPACE": self.K8s_NAMESPACE,
+                "ALERT_SNS_TOPIC_ARN": cryptnono_email_topic.topic_arn,
+                "LAB_SHORT_NAME": self.LAB_SHORT_NAME,
+            },
         )
 
-        # Make sure the log group is created before the metrics filter
-        cryptnono_metric_filter.node.add_dependency(
-            jupyter_application_log_group_retention
+        cryptnono_alert_lambda.add_layers(
+            lambda_layer_awscli.AwsCliLayer(self, "CryptnonoAwsCliLayer"),
+            self.requirements_layer,
         )
 
-        log_metric_group = monitoring.CustomMetricGroup(
-            title="CryptnonoKillEventCount",
-            metrics=[
-                monitoring.CustomMetricWithAlarm(
-                    metric=cryptnono_metric_filter.metric(
-                        statistic="Sum",
-                        period=Duration.minutes(1),
-                        label=f"Count Cryptnono Kill Event for {cluster_name}",
-                    ),
-                    alarm_friendly_name="KillEventCountAlarm",
-                    add_alarm={
-                        "Critical": monitoring.CustomThreshold(
-                            threshold=1,
-                            evaluation_periods=1,
-                            datapoints_to_alarm=1,
-                            comparison_operator=cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
-                            alarm_name_override=f"{cluster_name} - Cryptnono Kill Event Match",
-                            alarm_description_override="Discovered cryptnono matching patterns inside application logs",
-                        )
-                    },
-                )
-            ],
-        )
-
-        # The monitoring facade is a framework for CloudWatch dashboards, alerts, and other actions
-        # https://github.com/cdklabs/cdk-monitoring-constructs
-        # Bind your SNS topic as the global fallback action strategy to the monitoring facade
-        cryptnono_facade = monitoring.MonitoringFacade(
+        # Grant read-only Kubernetes access to list pods on the node
+        eks.AccessEntry(
             self,
-            f"{cluster_name}-CryptnonoKillEventMonitoring",
-            alarm_factory_defaults=monitoring.AlarmFactoryDefaults(
-                actions_enabled=True,
-                alarm_name_prefix=f"{cluster_name}-CryptnonoLogs",
-                action=monitoring.SnsAlarmActionStrategy(
-                    on_alarm_topic=cryptnono_email_topic
+            "cryptnono_lambda_eks_access",
+            access_policies=[
+                eks.AccessPolicy.from_access_policy_name(
+                    "AmazonEKSViewPolicy",
+                    access_scope_type=eks.AccessScopeType.NAMESPACE,
+                    namespaces=[self.K8s_NAMESPACE],
                 ),
-            ),
+            ],
+            cluster=self.cluster,
+            principal=cryptnono_alert_lambda.role.role_arn,
+            access_entry_type=eks.AccessEntryType.STANDARD,
+            removal_policy=RemovalPolicy.DESTROY,
         )
 
-        # Pass the metric filter data directly to the dashboard framework
-        cryptnono_facade.monitor_custom(
-            metric_groups=[log_metric_group],
-            alarm_friendly_name=f"{cluster_name} - KillEventCountGroup",
-            human_readable_name=f"{cluster_name} - Cryptnono Kill Event",
+        cryptnono_alert_lambda.add_to_role_policy(
+            iam.PolicyStatement(
+                effect=iam.Effect.ALLOW,
+                actions=["eks:DescribeCluster"],
+                resources=[self.cluster.cluster_arn],
+            )
+        )
+
+        cryptnono_email_topic.grant_publish(cryptnono_alert_lambda)
+
+        logs.SubscriptionFilter(
+            self,
+            "CryptnonoKillSubscriptionFilter",
+            log_group=self.jupyter_pods_log_group,
+            destination=destinations.LambdaDestination(cryptnono_alert_lambda),
+            # The log is not json so we need to use a literal filter pattern with proper escaping.
+            # The execwhacker container is the only one that will log `action: killed` so we can filter on that.
+            # The search term can be checked by filtering on All Events within CloudWatch Logs
+            filter_pattern=logs.FilterPattern.literal(
+                r'"\\\"action\\\": \\\"killed\\\"" execwhacker'
+            ),
         )
 
         #####################################################################
         #
-        #   A cloudwatch insights SQL query that will match a cryptnono event with an username.
+        #   A cloudwatch insights query that will match a cryptnono event with an username.
         #
         #   There is an assumption that any user nodes have one jupyter user pod and one cryptnono sidecar pod.
         #
         #####################################################################
 
-        cw_log_group = "/aws/containerinsights/eml/application"
+        cw_log_group = f"/aws/eks/{self.LAB_SHORT_NAME}/pods"
 
-        crytnono_query = f"""
-            SELECT DISTINCT
-                sidecar.`@timestamp`,
-                sidecar.`log_processed.cmdline` as command,
-                sidecar.`log_processed.matched` as matched,
-                sidecar.`kubernetes.pod_name` as pod_name_sidecar,
-                user_.`kubernetes.pod_name` as pod_name_user,
-                sidecar.`kubernetes.host` as host,
-                sidecar.`@message`
-            FROM `{cw_log_group}` as sidecar
-            INNER JOIN `{cw_log_group}` as user_
-                ON sidecar.`kubernetes.host` = user_.`kubernetes.host`
-            WHERE sidecar.`@message` like '%killed%'
-                AND user_.`kubernetes.pod_name` like 'jupyter-%'
-                AND CAST(sidecar.`@timestamp` as int) BETWEEN CAST(user_.`@timestamp` as int)-10 AND CAST(user_.`@timestamp` as int)+10
-            ORDER BY sidecar.`@timestamp` DESC
-            LIMIT 1000;
+        crytnono_query = """
+            fields
+                @timestamp,
+                resource.attributes.k8s.node.name as node_name,
+                resource.attributes.k8s.pod.name as pod_name,
+                jsonParse(body) as parsed_body,
+                parsed_body.action as kill_action,
+                parsed_body.cmdline as command,
+                parsed_body.matched as matched,
+                parsed_body.timestamp as kill_time
+            | stats
+                countDistinct(if(kill_action = "killed", @timestamp, null)) as kill_events,
+                values(if(kill_action = "killed", kill_time, null)) as kill_times,
+                values(if(kill_action = "killed", command, null)) as commands,
+                values(if(kill_action = "killed", matched, null)) as matched_rules,
+                values(if(pod_name =~ /^jupyter-/, pod_name, null)) as user_pods_on_node
+                by node_name, bin(1m) as time_bucket
+            | filter kill_events > 0
+            | sort time_bucket desc
+            | display kill_times, user_pods_on_node, matched_rules, commands, node_name
         """
 
         # Create a CloudWatch Dashboard
         sql_dashboard = cloudwatch.Dashboard(
             self,
             "CryptnonoSQLDashboard",
-            dashboard_name=f"{cluster_name}-CryptnonoKillEventSQLQuery",
+            dashboard_name=f"CryptnonoKillEventQuery-{cluster_name}",
         )
 
         self.sql_dashboard_url = f"https://{self.region}.console.aws.amazon.com/cloudwatch/home?region={self.region}#dashboards:name={sql_dashboard.dashboard_name}"
 
-        # Define your SQL-based Log Insights Widget
+        # Define your Log Insights Widget
         sql_widget = cloudwatch.LogQueryWidget(
-            title="Cryptnono Kill Event SQL Query",
+            title="Cryptnono Kill Event Query",
             log_group_names=[cw_log_group],
             view=cloudwatch.LogQueryVisualizationType.TABLE,
             # Set the query language mode to SQL
-            query_language=cloudwatch.LogQueryLanguage.SQL,
+            query_language=cloudwatch.LogQueryLanguage.LOGS_INSIGHTS,
             # Pass your raw SQL query string
             query_string=crytnono_query,
             width=24,
