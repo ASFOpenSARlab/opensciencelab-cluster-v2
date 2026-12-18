@@ -229,8 +229,8 @@ cluster-test: remove-cdk-out validate-env install-reqs bundle-lambda-deps
 lambda-test: bundle-lambda-deps bundle-test-lambda-deps bundle-dev-lambda-deps
 	@echo "Running lambda tests for Cluster (${LAB_SHORT_NAME})"
 	export PYTHONPATH="${BUILD_DEV_LAMBDA_DEPS}:${BUILD_TEST_LAMBDA_DEPS}:${BUILD_LAMBDA_DEPS}:$${PYTHONPATH}" && \
-	#pytest --log-cli-level=INFO -s -v ./cluster-cdk/cluster_cdk/lambdas/volume_management/ && \
-	#pytest --log-cli-level=INFO -s -v ./cluster-cdk/cluster_cdk/lambdas/usage_reports/ && \
+	pytest --log-cli-level=INFO -s -v ./cluster-cdk/cluster_cdk/lambdas/volume_management/ && \
+	pytest --log-cli-level=INFO -s -v ./cluster-cdk/cluster_cdk/lambdas/usage_reports/ && \
 	pytest --log-cli-level=INFO -s -v ./cluster-cdk/cluster_cdk/lambdas/cryptnono_alert/
 
 .PHONY := validate-env
