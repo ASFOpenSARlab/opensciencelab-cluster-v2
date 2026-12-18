@@ -1230,7 +1230,6 @@ class ClusterCdkStack(Stack):
         #####################################################################
 
         if self.IS_USAGE_REPORTS_ENABLED:
-
             usage_reports_lambda = lambda_.Function(
                 self,
                 id=f"{self.LAB_SHORT_NAME}_usage_reports",
@@ -1270,12 +1269,16 @@ class ClusterCdkStack(Stack):
                 schedule=events.Schedule.expression(
                     f"cron({self.USAGE_REPORTS_WEEKLY_CRON_SCHEDULE})"
                 ),
-                targets=[targets.LambdaFunction(
-                    usage_reports_lambda,
-                    event=events.RuleTargetInput.from_object({
-                        "cadence": "WEEKLY",
-                    }),
-                )],
+                targets=[
+                    targets.LambdaFunction(
+                        usage_reports_lambda,
+                        event=events.RuleTargetInput.from_object(
+                            {
+                                "cadence": "WEEKLY",
+                            }
+                        ),
+                    )
+                ],
             )
             _ = events.Rule(
                 self,
@@ -1284,12 +1287,16 @@ class ClusterCdkStack(Stack):
                 schedule=events.Schedule.expression(
                     f"cron({self.USAGE_REPORTS_MONTHLY_CRON_SCHEDULE})"
                 ),
-                targets=[targets.LambdaFunction(
-                    usage_reports_lambda,
-                    event=events.RuleTargetInput.from_object({
-                        "cadence": "MONTHLY",
-                    }),
-                )],
+                targets=[
+                    targets.LambdaFunction(
+                        usage_reports_lambda,
+                        event=events.RuleTargetInput.from_object(
+                            {
+                                "cadence": "MONTHLY",
+                            }
+                        ),
+                    )
+                ],
             )
 
         #####################################################################

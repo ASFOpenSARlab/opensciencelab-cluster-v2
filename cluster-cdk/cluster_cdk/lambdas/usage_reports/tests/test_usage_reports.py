@@ -136,23 +136,27 @@ class TestUsageReport:
             patch("usage_reports.send_email") as mock_send_email,
             patch("usage_reports.send_email_to_portal") as _,
         ):
-            mock_user_cost_data.return_value = copy.deepcopy(GET_USER_COST_DATA_MOCK_DATA)
-            mock_cluster_cost_data.return_value = copy.deepcopy(GET_CLUSTER_COST_DATA_MOCK_DATA)
+            mock_user_cost_data.return_value = copy.deepcopy(
+                GET_USER_COST_DATA_MOCK_DATA
+            )
+            mock_cluster_cost_data.return_value = copy.deepcopy(
+                GET_CLUSTER_COST_DATA_MOCK_DATA
+            )
             usage_reports.main()
 
         assert mock_send_email.call_args_list[0].args[0]["costs"] == {
-                'superuser': {
-                    'USW2-EC2': {'cost': '0.80', 'unit': 'USD'},
-                    'USW2-EBS-STORAGE': {'cost': '31.71', 'unit': 'USD'},
-                    'User Total': {'cost': '33.25', 'unit': 'USD'}
-                },
-                'MOCKLAB': {
-                    'USW2-EC2': {'cost': '0.80', 'unit': 'USD'},
-                    'USW2-EBS-STORAGE': {'cost': '31.71', 'unit': 'USD'},
-                    'Cluster Total': {'cost': '33.25', 'unit': 'USD'}
-                },
-                'total': {'cost': '98.26', 'unit': 'USD'}
-            }
+            "superuser": {
+                "USW2-EC2": {"cost": "0.80", "unit": "USD"},
+                "USW2-EBS-STORAGE": {"cost": "31.71", "unit": "USD"},
+                "User Total": {"cost": "33.25", "unit": "USD"}
+            },
+            "MOCKLAB": {
+                "USW2-EC2": {"cost": "0.80", "unit": "USD"},
+                "USW2-EBS-STORAGE": {"cost": "31.71", "unit": "USD"},
+                "Cluster Total": {"cost": "33.25", "unit": "USD"}
+            },
+            "total": {"cost": "98.26", "unit": "USD"}
+        }
         assert (
             mock_send_email.call_args_list[0].args[0]["billing_group_name"] == "admin"
         )
@@ -160,11 +164,11 @@ class TestUsageReport:
 
         assert mock_send_email.call_args_list[1].args[0]["costs"] == {
             "johnuser": {
-                'USW2-EC2': {'cost': '0.05', 'unit': 'USD'},
-                'User Total': {'cost': '0.05', 'unit': 'USD'}
+                "USW2-EC2": {"cost": "0.05", "unit": "USD"},
+                "User Total": {"cost": "0.05", "unit": "USD"}
             },
-            'total': {'cost': '33.30', 'unit': 'USD'},
-            'infra_cost': {'cost': '33.25', 'unit': 'USD'}
+            "total": {"cost": "33.30", "unit": "USD"},
+            "infra_cost": {"cost": "33.25", "unit": "USD"}
         }
         assert (
             mock_send_email.call_args_list[1].args[0]["billing_group_name"]
@@ -197,10 +201,16 @@ class TestUsageReport:
             patch("usage_reports.send_email") as mock_send_email,
             patch("usage_reports.send_email_to_portal") as _,
         ):
-            mock_user_cost_data.return_value = copy.deepcopy(GET_USER_COST_DATA_MOCK_DATA)
-            mock_cluster_cost_data.return_value = copy.deepcopy(GET_CLUSTER_COST_DATA_MOCK_DATA)
+            mock_user_cost_data.return_value = copy.deepcopy(
+                GET_USER_COST_DATA_MOCK_DATA
+            )
+            mock_cluster_cost_data.return_value = copy.deepcopy(
+                GET_CLUSTER_COST_DATA_MOCK_DATA
+            )
             usage_reports.main()
-            assert mock_send_email.call_args_list[0].args[0]["time_str"] == "Dec 1-7, 2026"
+            assert (
+                mock_send_email.call_args_list[0].args[0]["time_str"] == "Dec 1-7, 2026"
+            )
 
         ## Cross Month time_str
         fixed = datetime(2026, 4, 6)
@@ -211,10 +221,17 @@ class TestUsageReport:
             patch("usage_reports.send_email") as mock_send_email,
             patch("usage_reports.send_email_to_portal") as _,
         ):
-            mock_user_cost_data.return_value = copy.deepcopy(GET_USER_COST_DATA_MOCK_DATA)
-            mock_cluster_cost_data.return_value = copy.deepcopy(GET_CLUSTER_COST_DATA_MOCK_DATA)
+            mock_user_cost_data.return_value = copy.deepcopy(
+                GET_USER_COST_DATA_MOCK_DATA
+            )
+            mock_cluster_cost_data.return_value = copy.deepcopy(
+                GET_CLUSTER_COST_DATA_MOCK_DATA
+            )
             usage_reports.main()
-            assert mock_send_email.call_args_list[0].args[0]["time_str"] == "Mar 29-Apr 4, 2026"
+            assert (
+                mock_send_email.call_args_list[0].args[0]["time_str"]
+                == "Mar 29-Apr 4, 2026"
+            )
 
         ## Cross Year time_str
         fixed = datetime(2027, 1, 5)
@@ -225,10 +242,17 @@ class TestUsageReport:
             patch("usage_reports.send_email") as mock_send_email,
             patch("usage_reports.send_email_to_portal") as _,
         ):
-            mock_user_cost_data.return_value = copy.deepcopy(GET_USER_COST_DATA_MOCK_DATA)
-            mock_cluster_cost_data.return_value = copy.deepcopy(GET_CLUSTER_COST_DATA_MOCK_DATA)
+            mock_user_cost_data.return_value = copy.deepcopy(
+                GET_USER_COST_DATA_MOCK_DATA
+            )
+            mock_cluster_cost_data.return_value = copy.deepcopy(
+                GET_CLUSTER_COST_DATA_MOCK_DATA
+            )
             usage_reports.main()
-            assert mock_send_email.call_args_list[0].args[0]["time_str"] == "Dec 28, 2026-Jan 3, 2027"
+            assert (
+                mock_send_email.call_args_list[0].args[0]["time_str"]
+                == "Dec 28, 2026-Jan 3, 2027"
+            )
 
     def test_email_month_timespan_generation(self, monkeypatch) -> None:
         import usage_reports
@@ -255,7 +279,13 @@ class TestUsageReport:
             patch("usage_reports.send_email") as mock_send_email,
             patch("usage_reports.send_email_to_portal") as _,
         ):
-            mock_user_cost_data.return_value = copy.deepcopy(GET_USER_COST_DATA_MOCK_DATA)
-            mock_cluster_cost_data.return_value = copy.deepcopy(GET_CLUSTER_COST_DATA_MOCK_DATA)
+            mock_user_cost_data.return_value = copy.deepcopy(
+                GET_USER_COST_DATA_MOCK_DATA
+            )
+            mock_cluster_cost_data.return_value = copy.deepcopy(
+                GET_CLUSTER_COST_DATA_MOCK_DATA
+            )
             usage_reports.main()
-            assert mock_send_email.call_args_list[0].args[0]["time_str"] == "November 2026"
+            assert (
+                mock_send_email.call_args_list[0].args[0]["time_str"] == "November 2026"
+            )
