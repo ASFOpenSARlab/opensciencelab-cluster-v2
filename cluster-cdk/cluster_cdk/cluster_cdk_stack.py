@@ -30,6 +30,7 @@ from aws_cdk import (  # type: ignore
     aws_iam as iam,
     aws_lambda as lambda_,
     aws_logs as logs,
+    aws_logs_destinations as destinations,
     aws_secretsmanager as secretsmanager,
     aws_events as events,
     aws_events_targets as targets,
@@ -1894,8 +1895,8 @@ class ClusterCdkStack(Stack):
         #
         #    Cryptnono CloudWatch Notifications
         #
-        #    When cloudwatch receive logs matching `log_processed.action = "killed"` and `kubernetes.container_name = "execwhacker"` an alarm will be triggered.
-        #    This alarm will show up on the cloudwatch dashboard and will also trigger a SNS topic. Attached to this topic is an email.
+        #    When cloudwatch receive logs matching `$.body = "*action*killed*"` and `$.resource.attributes.k8s.container.name" = "execwhacker"` a lambda will be triggered.
+        #    The lambda will parse the username and then send a SNS topic. This topic will start an email sending all info.
         #
         #####################################################################
 
@@ -1913,13 +1914,62 @@ class ClusterCdkStack(Stack):
             sns_subs.EmailSubscription(self.CRYPTNONO_ALERT_EMAIL)
         )
 
-        # Scan for a specific text fragment within the jupyter log group. If found, count as one event
-        cryptnono_metric_filter = logs.MetricFilter(
+        cryptnono_alert_lambda = lambda_.Function(
             self,
-            "CryptnonoTextMatcherFilter",
+            description=f"Cryptnono Alert Lambda - {self.LAB_SHORT_NAME}",
+            id=f"{self.LAB_SHORT_NAME}_cryptnono_alert",
+            runtime=lambda_.Runtime.PYTHON_3_13,
+            memory_size=512,
+            timeout=Duration.minutes(2),
+            handler="cryptnono_alert.lambda_handler",
+            code=lambda_.Code.from_asset(
+                path="cluster_cdk/lambdas/cryptnono_alert/",
+                exclude=["test", "test/*", "__pycache__", "*.pyc"],
+            ),
+            environment={
+                "CLUSTER_NAME": cluster_name,
+                "K8S_NAMESPACE": self.K8s_NAMESPACE,
+                "ALERT_SNS_TOPIC_ARN": cryptnono_email_topic.topic_arn,
+            },
+        )
+
+        cryptnono_alert_lambda.add_layers(
+            lambda_layer_awscli.AwsCliLayer(self, "CryptnonoAwsCliLayer"),
+            self.requirements_layer,
+        )
+
+        # Grant read-only Kubernetes access to list pods on the node
+        eks.AccessEntry(
+            self,
+            "cryptnono_lambda_eks_access",
+            access_policies=[
+                eks.AccessPolicy.from_access_policy_name(
+                    "AmazonEKSViewPolicy",
+                    access_scope_type=eks.AccessScopeType.NAMESPACE,
+                    namespaces=[self.K8s_NAMESPACE],
+                ),
+            ],
+            cluster=self.cluster,
+            principal=cryptnono_alert_lambda.role.role_arn,
+            access_entry_type=eks.AccessEntryType.STANDARD,
+            removal_policy=RemovalPolicy.DESTROY,
+        )
+
+        cryptnono_alert_lambda.add_to_role_policy(
+            iam.PolicyStatement(
+                effect=iam.Effect.ALLOW,
+                actions=["eks:DescribeCluster"],
+                resources=[self.cluster.cluster_arn],
+            )
+        )
+
+        cryptnono_email_topic.grant_publish(cryptnono_alert_lambda)
+
+        logs.SubscriptionFilter(
+            self,
+            "CryptnonoKillSubscriptionFilter",
             log_group=self.jupyter_pods_log_group,
-            metric_namespace=f"Cryptnono-{cluster_name}",
-            metric_name="Cryptnono Kill Event Count",
+            destination=destinations.LambdaDestination(cryptnono_alert_lambda),
             filter_pattern=logs.FilterPattern.all(
                 logs.FilterPattern.string_value(
                     json_field="$.resource.attributes.k8s.container.name",
@@ -1932,54 +1982,6 @@ class ClusterCdkStack(Stack):
                     value="*action*killed*",
                 ),
             ),
-            metric_value="1",
-            unit=cloudwatch.Unit.COUNT,
-        )
-
-        log_metric_group = monitoring.CustomMetricGroup(
-            title="CryptnonoKillEventCount",
-            metrics=[
-                monitoring.CustomMetricWithAlarm(
-                    metric=cryptnono_metric_filter.metric(
-                        statistic="Sum",
-                        period=Duration.minutes(1),
-                        label=f"Count Cryptnono Kill Event for {cluster_name}",
-                    ),
-                    alarm_friendly_name="KillEventCountAlarm",
-                    add_alarm={
-                        "Critical": monitoring.CustomThreshold(
-                            threshold=1,
-                            evaluation_periods=1,
-                            datapoints_to_alarm=1,
-                            comparison_operator=cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
-                            alarm_name_override=f"Cryptnono Kill Event Match - {cluster_name}",
-                            alarm_description_override="Discovered cryptnono matching patterns inside application logs",
-                        )
-                    },
-                )
-            ],
-        )
-
-        # The monitoring facade is a framework for CloudWatch dashboards, alerts, and other actions
-        # https://github.com/cdklabs/cdk-monitoring-constructs
-        # Bind your SNS topic as the global fallback action strategy to the monitoring facade
-        cryptnono_facade = monitoring.MonitoringFacade(
-            self,
-            f"CryptnonoKillEventMonitoring-{cluster_name}",
-            alarm_factory_defaults=monitoring.AlarmFactoryDefaults(
-                actions_enabled=True,
-                alarm_name_prefix=f"CryptnonoLogs-{cluster_name}",
-                action=monitoring.SnsAlarmActionStrategy(
-                    on_alarm_topic=cryptnono_email_topic
-                ),
-            ),
-        )
-
-        # Pass the metric filter data directly to the dashboard framework
-        cryptnono_facade.monitor_custom(
-            metric_groups=[log_metric_group],
-            alarm_friendly_name=f"KillEventCountGroup - {cluster_name}",
-            human_readable_name=f"Cryptnono Kill Event - {cluster_name}",
         )
 
         #####################################################################
