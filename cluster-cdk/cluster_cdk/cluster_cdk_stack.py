@@ -249,7 +249,7 @@ class ClusterCdkStack(Stack):
         self.jupyter_pods_log_group.node.add_dependency(jupyter_pod_log_group_retention)
 
         # Define your list of log streams
-        stream_names = ["jupyter", "cryptnono-cron"]
+        stream_names = ["jupyter", "cryptnono"]
 
         # Share one policy object across all custom resources
         log_stream_policy = cr.AwsCustomResourcePolicy.from_sdk_calls(
@@ -362,6 +362,34 @@ class ClusterCdkStack(Stack):
                                     ],
                                 },
                             },
+                            # Enriches logs with k8s.node.name by matching the pod UID/IP
+                            "k8sattributes/custom": {
+                                "auth_type": "serviceAccount",
+                                "passthrough": False,
+                                "pod_association": [
+                                    {
+                                        "sources": [
+                                            {
+                                                "from": "resource_attribute",
+                                                "name": "k8s.pod.uid",
+                                            }
+                                        ]
+                                    },
+                                    {
+                                        "sources": [
+                                            {
+                                                "from": "resource_attribute",
+                                                "name": "k8s.pod.name",
+                                            }
+                                        ]
+                                    },
+                                ],
+                                "extract": {
+                                    "metadata": [
+                                        "k8s.node.name",
+                                    ],
+                                },
+                            },
                             "batch/custom-logs": {},
                         },
                         # Receivers are used to collect metrics and logs from various sources.
@@ -388,7 +416,7 @@ class ClusterCdkStack(Stack):
                                     {"type": "container", "id": "container-parser"},
                                 ],
                             },
-                            "filelog/cryptnono-cron": {
+                            "filelog/cryptnono": {
                                 # Include all logs from any pod running in the cryptnono namespace
                                 "include": [
                                     "/var/log/pods/cryptnono_*/*/*.log",
@@ -418,14 +446,14 @@ class ClusterCdkStack(Stack):
                                     "x-aws-log-stream": "jupyter",
                                 },
                             },
-                            "otlphttp/logs-cryptnono-cron": {
+                            "otlphttp/logs-cryptnono": {
                                 "endpoint": f"https://logs.{self.region}.amazonaws.com",
                                 "auth": {
                                     "authenticator": "sigv4auth/custom-logs",
                                 },
                                 "headers": {
                                     "x-aws-log-group": f"/aws/eks/{self.LAB_SHORT_NAME}/pods",
-                                    "x-aws-log-stream": "cryptnono-cron",
+                                    "x-aws-log-stream": "cryptnono",
                                 },
                             },
                         },
@@ -443,13 +471,19 @@ class ClusterCdkStack(Stack):
                                 },
                                 "logs/jupyter": {
                                     "receivers": ["filelog/jupyter"],
-                                    "processors": ["batch/custom-logs"],
+                                    "processors": [
+                                        "k8sattributes/custom",
+                                        "batch/custom-logs",
+                                    ],
                                     "exporters": ["otlphttp/logs-jupyter"],
                                 },
                                 "logs/cryptnono": {
-                                    "receivers": ["filelog/cryptnono-cron"],
-                                    "processors": ["batch/custom-logs"],
-                                    "exporters": ["otlphttp/logs-cryptnono-cron"],
+                                    "receivers": ["filelog/cryptnono"],
+                                    "processors": [
+                                        "k8sattributes/custom",
+                                        "batch/custom-logs",
+                                    ],
+                                    "exporters": ["otlphttp/logs-cryptnono"],
                                 },
                             },
                         },
@@ -1870,8 +1904,8 @@ class ClusterCdkStack(Stack):
         cryptnono_email_topic = sns.Topic(
             self,
             "CryptnonoKillEventAlertTopic",
-            display_name=f"{cluster_name} - Cryptnono Kill Event Alert",
-            topic_name=f"{cluster_name}-cryptnono-alert-sns",
+            display_name=f"Cryptnono Kill Event Alert - {cluster_name}",
+            topic_name=f"cryptnono-alert-sns-{cluster_name}",
         )
 
         # Subscribe your inbox (AWS will send a confirmation email you must click)
@@ -1884,12 +1918,21 @@ class ClusterCdkStack(Stack):
             self,
             "CryptnonoTextMatcherFilter",
             log_group=self.jupyter_pods_log_group,
-            metric_namespace=f"{cluster_name}-Cryptnono",
+            metric_namespace=f"Cryptnono-{cluster_name}",
             metric_name="Cryptnono Kill Event Count",
-            filter_pattern=logs.FilterPattern.literal(
-                '{ ( $.resource.attributes.k8s.container.name = "execwhacker" && $.body = "*\\"action\\": \\"killed\\"*" ) }'
+            filter_pattern=logs.FilterPattern.all(
+                logs.FilterPattern.string_value(
+                    json_field="$.resource.attributes.k8s.container.name",
+                    comparison="=",
+                    value="execwhacker",
+                ),
+                logs.FilterPattern.string_value(
+                    json_field="$.body",
+                    comparison="=",
+                    value="*action*killed*",
+                ),
             ),
-            metric_value="1",  # Increment by 1 for every single match
+            metric_value="1",
             unit=cloudwatch.Unit.COUNT,
         )
 
@@ -1909,7 +1952,7 @@ class ClusterCdkStack(Stack):
                             evaluation_periods=1,
                             datapoints_to_alarm=1,
                             comparison_operator=cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
-                            alarm_name_override=f"{cluster_name} - Cryptnono Kill Event Match",
+                            alarm_name_override=f"Cryptnono Kill Event Match - {cluster_name}",
                             alarm_description_override="Discovered cryptnono matching patterns inside application logs",
                         )
                     },
@@ -1922,10 +1965,10 @@ class ClusterCdkStack(Stack):
         # Bind your SNS topic as the global fallback action strategy to the monitoring facade
         cryptnono_facade = monitoring.MonitoringFacade(
             self,
-            f"{cluster_name}-CryptnonoKillEventMonitoring",
+            f"CryptnonoKillEventMonitoring-{cluster_name}",
             alarm_factory_defaults=monitoring.AlarmFactoryDefaults(
                 actions_enabled=True,
-                alarm_name_prefix=f"{cluster_name}-CryptnonoLogs",
+                alarm_name_prefix=f"CryptnonoLogs-{cluster_name}",
                 action=monitoring.SnsAlarmActionStrategy(
                     on_alarm_topic=cryptnono_email_topic
                 ),
@@ -1935,13 +1978,13 @@ class ClusterCdkStack(Stack):
         # Pass the metric filter data directly to the dashboard framework
         cryptnono_facade.monitor_custom(
             metric_groups=[log_metric_group],
-            alarm_friendly_name=f"{cluster_name} - KillEventCountGroup",
-            human_readable_name=f"{cluster_name} - Cryptnono Kill Event",
+            alarm_friendly_name=f"KillEventCountGroup - {cluster_name}",
+            human_readable_name=f"Cryptnono Kill Event - {cluster_name}",
         )
 
         #####################################################################
         #
-        #   A cloudwatch insights SQL query that will match a cryptnono event with an username.
+        #   A cloudwatch insights query that will match a cryptnono event with an username.
         #
         #   There is an assumption that any user nodes have one jupyter user pod and one cryptnono sidecar pod.
         #
@@ -1949,41 +1992,44 @@ class ClusterCdkStack(Stack):
 
         cw_log_group = f"/aws/eks/{self.LAB_SHORT_NAME}/pods"
 
-        crytnono_query = f"""
-            SELECT DISTINCT
-                sidecar.`@timestamp`,
-                sidecar.`log_processed.cmdline` as command,
-                sidecar.`log_processed.matched` as matched,
-                sidecar.`kubernetes.pod_name` as pod_name_sidecar,
-                user_.`kubernetes.pod_name` as pod_name_user,
-                sidecar.`kubernetes.host` as host,
-                sidecar.`@message`
-            FROM `{cw_log_group}` as sidecar
-            INNER JOIN `{cw_log_group}` as user_
-                ON sidecar.`kubernetes.host` = user_.`kubernetes.host`
-            WHERE sidecar.`@message` like '%killed%'
-                AND user_.`kubernetes.pod_name` like 'jupyter-%'
-                AND CAST(sidecar.`@timestamp` as int) BETWEEN CAST(user_.`@timestamp` as int)-10 AND CAST(user_.`@timestamp` as int)+10
-            ORDER BY sidecar.`@timestamp` DESC
-            LIMIT 1000;
+        crytnono_query = """
+            fields
+                @timestamp,
+                resource.attributes.k8s.node.name as node_name,
+                resource.attributes.k8s.pod.name as pod_name,
+                jsonParse(body) as parsed_body,
+                parsed_body.action as kill_action,
+                parsed_body.cmdline as command,
+                parsed_body.matched as matched,
+                parsed_body.timestamp as kill_time
+            | stats
+                countDistinct(if(kill_action = "killed", @timestamp, null)) as kill_events,
+                values(if(kill_action = "killed", kill_time, null)) as kill_times,
+                values(if(kill_action = "killed", command, null)) as commands,
+                values(if(kill_action = "killed", matched, null)) as matched_rules,
+                values(if(pod_name =~ /^jupyter-/, pod_name, null)) as user_pods_on_node
+                by node_name, bin(1m) as time_bucket
+            | filter kill_events > 0
+            | sort time_bucket desc
+            | display kill_times, user_pods_on_node, matched_rules, commands, node_name
         """
 
         # Create a CloudWatch Dashboard
         sql_dashboard = cloudwatch.Dashboard(
             self,
             "CryptnonoSQLDashboard",
-            dashboard_name=f"{cluster_name}-CryptnonoKillEventSQLQuery",
+            dashboard_name=f"CryptnonoKillEventQuery-{cluster_name}",
         )
 
         self.sql_dashboard_url = f"https://{self.region}.console.aws.amazon.com/cloudwatch/home?region={self.region}#dashboards:name={sql_dashboard.dashboard_name}"
 
-        # Define your SQL-based Log Insights Widget
+        # Define your Log Insights Widget
         sql_widget = cloudwatch.LogQueryWidget(
-            title="Cryptnono Kill Event SQL Query",
+            title="Cryptnono Kill Event Query",
             log_group_names=[cw_log_group],
             view=cloudwatch.LogQueryVisualizationType.TABLE,
             # Set the query language mode to SQL
-            query_language=cloudwatch.LogQueryLanguage.SQL,
+            query_language=cloudwatch.LogQueryLanguage.LOGS_INSIGHTS,
             # Pass your raw SQL query string
             query_string=crytnono_query,
             width=24,
